@@ -1,0 +1,50 @@
+# ==============================================================================
+# Cloudflare Named Tunnel Configuration (config.yml)
+# ==============================================================================
+# Place this file at /etc/cloudflared/config.yml or mount it into your
+# cloudflared container.
+#
+# Prerequisite: Create tunnel via CLI:
+#   cloudflared tunnel create vibe-production-tunnel
+#   cloudflared tunnel route dns vibe-production-tunnel api.yourdomain.com
+# ==============================================================================
+
+tunnel: 00000000-0000-0000-0000-000000000000
+credentials-file: /etc/cloudflared/credentials.json
+
+# Global Origin Request Settings
+# Ensures robust TLS validation and optimizes streaming for WebSockets / Chromium screencasts
+originRequest:
+  # Do NOT disable TLS verification when connecting to HTTPS origins (noTLSVerify: false)
+  noTLSVerify: false
+  # Connection timeouts for long-lived WebSocket sessions
+  connectTimeout: 30s
+  tcpKeepAlive: 30s
+  keepAliveTimeout: 90s
+  keepAliveConnections: 100
+  # HTTP Host Header override (useful if origin expects specific virtual host)
+  httpHostHeader: "api.yourdomain.com"
+
+# Ingress Rules
+# Evaluated from top to bottom; the first matching rule is applied.
+ingress:
+  # 1. Dedicated WebSocket path for Chromium screencast & real-time telemetry
+  - hostname: api.yourdomain.com
+    path: /ws
+    service: http://vibe-backend:3001
+    originRequest:
+      noTLSVerify: false
+      connectTimeout: 30s
+      tcpKeepAlive: 30s
+      keepAliveTimeout: 120s
+
+  # 2. REST API endpoints (healthcheck, suggestion generator, rules, messaging)
+  - hostname: api.yourdomain.com
+    service: http://vibe-backend:3001
+    originRequest:
+      noTLSVerify: false
+      connectTimeout: 15s
+
+  # 3. Mandatory Catch-all Rule (Required by Cloudflare Tunnel)
+  # Any request not matching the defined hostnames or paths returns 404
+  - service: http_status:404

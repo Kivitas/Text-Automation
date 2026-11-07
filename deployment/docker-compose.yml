@@ -1,0 +1,250 @@
+# ==============================================================================
+# Vibe Copilot - Hardened Docker Compose Specification
+# ==============================================================================
+# Security Hardening Applied:
+#   - Root filesystems are read-only (read_only: true) with memory-backed tmpfs mounts.
+#   - Linux capabilities dropped (cap_drop: [ALL]).
+#   - Privilege escalation blocked (security_opt: [no-new-privileges:true]).
+#   - Custom Seccomp profile applied for Chromium sandbox isolation (seccomp:./seccomp-chrome.json).
+#   - Resource constraints enforced (CPU limits, RAM limits, PIDs limits).
+#   - Laya Decision Service isolated on an internal-only Docker network (internal: true).
+#   - Backend REST & WebSocket screencast bound strictly to 127.0.0.1 on the host.
+#   - Centralized log rotation to prevent disk exhaustion (10m x 3 files).
+#   - Zero-trust ingress profiles: Tailscale private mesh and Cloudflare Named Tunnel.
+# ==============================================================================
+
+services:
+  # ----------------------------------------------------------------------------
+  # 1. Vibe Copilot Core Backend & Automation Service
+  # ----------------------------------------------------------------------------
+  vibe-backend:
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile
+    container_name: vibe-copilot-backend
+    restart: unless-stopped
+    shm_size: '1gb'
+    # Security: Bind REST API and WebSocket strictly to host loopback interface
+    ports:
+      - "127.0.0.1:3001:3001"
+    environment:
+      - PORT=3001
+      - HOST=0.0.0.0
+      - NODE_ENV=production
+      - TZ=${TZ:-Asia/Kolkata}
+      - HOME=/home/vibeuser
+      # Authentication & Encryption Keys
+      - VIBE_API_KEY=${VIBE_API_KEY:?set VIBE_API_KEY}
+      - VIBE_DATA_KEY=${VIBE_DATA_KEY:-}
+      - VIBE_DATA_KEY_ID=${VIBE_DATA_KEY_ID:-k1}
+      # CORS, Messaging Simulation, and WebSocket Security
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      - SIMULATE_SEND=${SIMULATE_SEND:-false}
+      - WS_ALLOW_LEGACY_TOKEN=${WS_ALLOW_LEGACY_TOKEN:-false}
+      # Cloudflare Access Zero Trust passthrough
+      - CF_ACCESS_AUD=${CF_ACCESS_AUD:-}
+      - CF_ACCESS_TEAM_DOMAIN=${CF_ACCESS_TEAM_DOMAIN:-}
+      # Microservice Endpoints & Data Directories
+      - LAYA_SERVICE_URL=http://vibe-laya:8000
+      - CHROME_BIN=/usr/bin/chromium
+      - PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium
+      - PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
+      - BROWSER_PROFILE_DIR=/app/browser-profile
+      - VIBE_DATA_DIR=/app/data
+      - HEADLESS=true
+      - AUTO_START_BROWSER=false
+      # Supabase & BYOK Keys passed from host .env
+      - SUPABASE_URL=${SUPABASE_URL:-}
+      - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-1.5-flash}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+      - OPENROUTER_BASE_URL=${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}
+      - OPENROUTER_MODEL=${OPENROUTER_MODEL:-meta-llama/llama-3.3-70b-instruct:free}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-3-5-haiku-latest}
+      - PREFERRED_AI_PROVIDER=${PREFERRED_AI_PROVIDER:-gemini}
+      - QUIET_HOURS_START=${QUIET_HOURS_START:-23:30}
+      - QUIET_HOURS_END=${QUIET_HOURS_END:-08:30}
+      - MIN_DELAY_SECONDS=${MIN_DELAY_SECONDS:-120}
+      - MAX_DELAY_SECONDS=${MAX_DELAY_SECONDS:-420}
+    # Security: Read-only root filesystem with ephemeral memory mounts
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,size=512m
+      - /run:rw,noexec,nosuid,size=32m
+      - /home/vibeuser/.cache:rw,noexec,nosuid,size=256m
+      - /home/vibeuser/.config:rw,noexec,nosuid,size=64m
+    security_opt:
+      - no-new-privileges:true
+      - seccomp:./seccomp-chrome.json
+    cap_drop:
+      - ALL
+    # Security: Resource limits to protect host VPS against OOM and fork bombs
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 3072M
+          pids: 200
+        reservations:
+          memory: 512M
+    # Log rotation
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    volumes:
+      # Persistent session cookies for Instagram and WhatsApp
+      - vibe_browser_profile:/app/browser-profile
+      # Persistent local database fallback
+      - vibe_data:/app/data
+    networks:
+      - vibe-internal
+      - vibe-external
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:3001/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    depends_on:
+      - vibe-laya
+
+  # ----------------------------------------------------------------------------
+  # 2. Laya Decision Service (System-1 Decision Matrix)
+  # ----------------------------------------------------------------------------
+  vibe-laya:
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile.laya
+      args:
+        WITH_NEURAL: "false"
+    container_name: vibe-laya-service
+    restart: unless-stopped
+    environment:
+      - LAYA_HOST=0.0.0.0
+      - LAYA_PORT=8000
+      - PYTHONUNBUFFERED=1
+      - PYTHONDONTWRITEBYTECODE=1
+      - HOME=/home/layauser
+      - VIBE_API_KEY=${VIBE_API_KEY:?set VIBE_API_KEY}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173,http://vibe-backend:3001,http://localhost:3001}
+    # Security: Read-only container rootfs
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # Security: Resource limits
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1024M
+          pids: 100
+        reservations:
+          memory: 256M
+    # Log rotation
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    # Security: Internal-only network; Laya service cannot be reached from the outside and has no egress
+    networks:
+      - vibe-internal
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ----------------------------------------------------------------------------
+  # 3. Tailscale Secure Private Ingress Profile (Recommended Access Mode)
+  # ----------------------------------------------------------------------------
+  # To run with Tailscale container proxy:
+  #   docker compose --profile tailscale up -d
+  # ----------------------------------------------------------------------------
+  tailscale:
+    image: tailscale/tailscale:v1.78.1
+    container_name: vibe-tailscale
+    restart: unless-stopped
+    profiles:
+      - tailscale
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      - TS_AUTHKEY=${TS_AUTHKEY:-}
+      - TS_STATE_DIR=/var/lib/tailscale
+      - TS_HOSTNAME=${TS_HOSTNAME:-vibe-copilot}
+      - TS_EXTRA_ARGS=--advertise-tags=tag:vibe-server --accept-dns=false
+      - TS_SERVE_CONFIG=/config/serve.json
+    volumes:
+      - vibe_tailscale_state:/var/lib/tailscale
+      - ./tailscale/serve.json:/config/serve.json:ro
+    networks:
+      - vibe-internal
+      - vibe-external
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    depends_on:
+      - vibe-backend
+
+  # ----------------------------------------------------------------------------
+  # 4. Cloudflare Named Tunnel Profile (Alternative Zero Trust Ingress Mode)
+  # ----------------------------------------------------------------------------
+  # Usage with Named Tunnel:
+  #   TUNNEL_TOKEN=<token> docker compose --profile tunnel up -d
+  # ----------------------------------------------------------------------------
+  vibe-tunnel:
+    image: cloudflare/cloudflared:2024.11.0
+    container_name: vibe-cloudflare-tunnel
+    restart: unless-stopped
+    profiles:
+      - tunnel
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${TUNNEL_TOKEN:-${CLOUDFLARE_TUNNEL_TOKEN:-}}
+    networks:
+      - vibe-internal
+      - vibe-external
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    depends_on:
+      - vibe-backend
+
+networks:
+  # Isolated internal network for intra-service communication (backend <-> laya)
+  vibe-internal:
+    internal: true
+    driver: bridge
+
+  # External network for outbound calls to Supabase, AI APIs, WhatsApp/Instagram, and Tailnet
+  vibe-external:
+    driver: bridge
+
+volumes:
+  vibe_browser_profile:
+    name: vibe_browser_profile
+  vibe_data:
+    name: vibe_data
+  vibe_tailscale_state:
+    name: vibe_tailscale_state

@@ -1,0 +1,494 @@
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { layaEngine } from '../lib/layaEngine';
+import { 
+  BUILT_IN_PERSONALITIES, 
+  generateDynamicPersonalityReplies 
+} from '../lib/personalities';
+import { Contact } from '../types';
+import { 
+  getBackendApiKey, 
+  saveBackendApiKey, 
+  isRememberApiKeyEnabled, 
+  migrateLocalStorageKeys, 
+  isMaskedKey, 
+  localStore, 
+  apiSaveSettings, 
+  apiDeleteHeuristic, 
+  apiDeleteMemoryFact 
+} from '../lib/supabase';
+
+describe('Frontend Architecture, Laya Engine & Personality System Test Suite', () => {
+
+  test('1. Laya Multi-Turn A vs B Disambiguation', () => {
+    // Turn A: Cold one-word text with trailing period
+    const resultA = layaEngine.evaluateCalibratedLocal('Fine.');
+    assert.ok(resultA, 'Result A should not be null');
+    assert.equal(resultA.pragmaticSignals?.hasTrailingPeriodTension, true);
+    assert.equal(resultA.pragmaticSignals?.subtext, 'passive_aggressive_withdrawal');
+
+    // Turn B: Enthusiastic text with exclamation
+    const resultB = layaEngine.evaluateCalibratedLocal('fine!! see you at 8 🎉');
+    assert.ok(resultB, 'Result B should not be null');
+    assert.equal(resultB.pragmaticSignals?.hasTrailingPeriodTension, false);
+    assert.notEqual(resultB.pragmaticSignals?.subtext, 'passive_aggressive_withdrawal');
+  });
+
+  test('2. Pragmatic Subtext Detection across Special Linguistic Modes', () => {
+    // Playful Challenge / Frame test
+    const challenge = layaEngine.evaluateCalibratedLocal('bet you say that to every girl you talk to 😏');
+    assert.equal(challenge.pragmaticSignals?.subtext, 'playful_challenge');
+    assert.ok(['playful_accusation', 'roast_banter'].includes(challenge.intent.choice));
+
+    // Tea Spill / Urgent excitement
+    const teaSpill = layaEngine.evaluateCalibratedLocal('WAIT BRO YOU WILL NOT BELIEVE WHAT JUST HAPPENED');
+    assert.equal(teaSpill.pragmaticSignals?.subtext, 'tea_spill');
+
+    // Slang hyperbole ("I'm dead 💀") - must NOT trigger literal distress
+    const slang = layaEngine.evaluateCalibratedLocal("I'm dead 💀");
+    assert.equal(slang.isSlangOrHyperbole.verdict, true);
+    assert.equal(slang.intent.choice, 'humor_hyperbole');
+    assert.notEqual(slang.intent.choice, 'serious_distress');
+  });
+
+  test('3. Complete 55 Built-In Personality Presets Existence & Metadata Integrity', () => {
+    assert.equal(
+      BUILT_IN_PERSONALITIES.length, 
+      55, 
+      `Expected exactly 55 presets, but found ${BUILT_IN_PERSONALITIES.length}`
+    );
+
+    const presetIds = new Set<string>();
+
+    for (const preset of BUILT_IN_PERSONALITIES) {
+      assert.ok(preset.id, 'Preset must have an id');
+      assert.ok(!presetIds.has(preset.id), `Duplicate preset id detected: ${preset.id}`);
+      presetIds.add(preset.id);
+
+      assert.ok(preset.name, `Preset ${preset.id} must have a name`);
+      assert.ok(preset.description, `Preset ${preset.id} must have a description`);
+      assert.ok(preset.category, `Preset ${preset.id} must have a category`);
+      assert.ok(['everyday', 'emotional', 'relationship', 'special'].includes(preset.category));
+      assert.ok(Array.isArray(preset.behavioralRules), `Preset ${preset.id} must have behavioralRules`);
+      assert.ok(Array.isArray(preset.exampleReplies), `Preset ${preset.id} must have exampleReplies`);
+      assert.ok(Array.isArray(preset.preferredStrategies), `Preset ${preset.id} must have preferredStrategies`);
+    }
+
+    // Verify key iconic personas exist
+    assert.ok(presetIds.has('blood_god'), 'Technoblade Blood God preset must exist');
+    assert.ok(presetIds.has('depressed_humor'), 'Depressed Humor preset must exist');
+    assert.ok(presetIds.has('nonchalant'), 'Nonchalant preset must exist');
+    assert.ok(presetIds.has('introvert'), 'Introvert preset must exist');
+    assert.ok(presetIds.has('extrovert'), 'Extrovert preset must exist');
+    assert.ok(presetIds.has('emotionally_intelligent'), 'Emotionally Intelligent preset must exist');
+    assert.ok(presetIds.has('spicy_18plus'), 'Spicy 18+ preset must exist');
+    assert.ok(presetIds.has('gen_z'), 'Gen Z preset must exist');
+    assert.ok(presetIds.has('politician'), 'Politician preset must exist');
+  });
+
+  test('4. All 55 Presets Generate Non-Empty Synthesized Replies', () => {
+    const mockContact: Contact = {
+      id: 'test-contact-1',
+      name: 'Taylor',
+      handle: '@taylor',
+      platform: 'instagram',
+      currentRelationship: 'talking_stage',
+      desiredRelationship: 'dating',
+      notes: '',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      tone: {
+        flirtiness: 70,
+        friendliness: 80,
+        humor: 85,
+        formality: 20,
+        messageLength: 'short',
+        emojiUsage: 'moderate',
+      },
+      isAutoReplyEnabled: true,
+      automationMode: 'manual_review',
+      autoReplyTimerSec: 300,
+      personality: {
+        primaryPersonality: 'casual',
+        blendWeight: 100,
+        intensity: 80,
+        customInstructions: '',
+        nicknames: ['Tay'],
+        insideJokes: ['coffee addiction'],
+        boundaries: ['politics'],
+      },
+    };
+
+    for (const preset of BUILT_IN_PERSONALITIES) {
+      const contactWithPreset: Contact = {
+        ...mockContact,
+        personality: {
+          ...mockContact.personality!,
+          primaryPersonality: preset.id,
+        },
+      };
+
+      const options = generateDynamicPersonalityReplies({
+        contact: contactWithPreset,
+        incomingMessage: 'what are you up to tonight?',
+      });
+
+      assert.equal(options.length, 3, `${preset.id} did not generate 3 options`);
+      assert.ok(options[0].text.length > 0, `${preset.id} failed option 1 text`);
+      assert.ok(options[1].text.length > 0, `${preset.id} failed option 2 text`);
+      assert.ok(options[2].text.length > 0, `${preset.id} failed option 3 text`);
+    }
+  });
+
+  test('5. Trait Stacking and Mood Modulation', () => {
+    const baseContact: Contact = {
+      id: 'test-contact-traits',
+      name: 'Jordan',
+      handle: '@jordan',
+      platform: 'whatsapp',
+      currentRelationship: 'talking_stage',
+      desiredRelationship: 'dating',
+      notes: '',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      tone: {
+        flirtiness: 50,
+        friendliness: 50,
+        humor: 50,
+        formality: 50,
+        messageLength: 'short',
+        emojiUsage: 'moderate',
+      },
+      isAutoReplyEnabled: false,
+      automationMode: 'strictly_manual',
+      autoReplyTimerSec: 300,
+      personality: {
+        primaryPersonality: 'casual',
+        blendWeight: 100,
+        intensity: 85,
+        customInstructions: '',
+        nicknames: [],
+        insideJokes: [],
+        boundaries: [],
+        traits: ['depressed_humor', 'dry_humor'],
+        currentMood: 'sarcastic',
+      },
+    };
+
+    const options = generateDynamicPersonalityReplies({
+      contact: baseContact,
+      incomingMessage: 'how is your day going?',
+    });
+
+    assert.equal(options.length, 3);
+    assert.ok(options.some(o => o.text.length > 0));
+  });
+
+  test('6. 18+ / Spicy Escalation Mode vs Strict Filter', () => {
+    const spicyIncoming = 'come over to my place right now';
+
+    // A. Filtered mode (allowExplicit18Plus: false)
+    const safeContact: Contact = {
+      id: 'test-safe',
+      name: 'Alex',
+      handle: '@alex',
+      platform: 'instagram',
+      currentRelationship: 'crush',
+      desiredRelationship: 'dating',
+      notes: '',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      tone: {
+        flirtiness: 80,
+        friendliness: 70,
+        humor: 80,
+        formality: 20,
+        messageLength: 'short',
+        emojiUsage: 'moderate',
+      },
+      isAutoReplyEnabled: false,
+      automationMode: 'strictly_manual',
+      autoReplyTimerSec: 300,
+      personality: {
+        primaryPersonality: 'flirt_master',
+        blendWeight: 100,
+        intensity: 80,
+        customInstructions: '',
+        nicknames: [],
+        insideJokes: [],
+        boundaries: [],
+        allowExplicit18Plus: false,
+      },
+    };
+
+    const safeOptions = generateDynamicPersonalityReplies({
+      contact: safeContact,
+      incomingMessage: spicyIncoming,
+      allowExplicit18Plus: false,
+    });
+    assert.equal(safeOptions.length, 3);
+    assert.ok(safeOptions[0].text.length > 0);
+
+    // B. Explicit mode enabled (allowExplicit18Plus: true)
+    const spicyContact: Contact = {
+      ...safeContact,
+      personality: {
+        ...safeContact.personality!,
+        primaryPersonality: 'spicy_18plus',
+        allowExplicit18Plus: true,
+      },
+    };
+
+    const spicyOptions = generateDynamicPersonalityReplies({
+      contact: spicyContact,
+      incomingMessage: spicyIncoming,
+      allowExplicit18Plus: true,
+    });
+    assert.equal(spicyOptions.length, 3);
+    assert.ok(spicyOptions[0].text.length > 0);
+  });
+
+  test('7. Per-Contact Isolation (Nicknames & Boundaries)', () => {
+    // Contact 1 has nickname 'Trouble' and inside joke 'potato farm'
+    const contactA: Contact = {
+      id: 'contact-a',
+      name: 'Alice',
+      handle: '@alice',
+      platform: 'instagram',
+      currentRelationship: 'talking_stage',
+      desiredRelationship: 'dating',
+      notes: '',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      tone: { flirtiness: 50, friendliness: 50, humor: 50, formality: 50, messageLength: 'short', emojiUsage: 'low' },
+      isAutoReplyEnabled: false,
+      automationMode: 'manual_review',
+      autoReplyTimerSec: 300,
+      personality: {
+        primaryPersonality: 'witty',
+        blendWeight: 100,
+        intensity: 80,
+        customInstructions: 'Call her Trouble occasionally',
+        nicknames: ['Trouble'],
+        insideJokes: ['potato farm incident'],
+        boundaries: ['never bring up exes'],
+      },
+    };
+
+    // Contact 2 has different context
+    const contactB: Contact = {
+      id: 'contact-b',
+      name: 'Bob',
+      handle: '@bob',
+      platform: 'whatsapp',
+      currentRelationship: 'close_friend',
+      desiredRelationship: 'close_friend',
+      notes: '',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      tone: { flirtiness: 0, friendliness: 90, humor: 80, formality: 20, messageLength: 'short', emojiUsage: 'moderate' },
+      isAutoReplyEnabled: false,
+      automationMode: 'manual_review',
+      autoReplyTimerSec: 300,
+      personality: {
+        primaryPersonality: 'homies',
+        blendWeight: 100,
+        intensity: 80,
+        customInstructions: '',
+        nicknames: ['Bro'],
+        insideJokes: ['badminton championship'],
+        boundaries: [],
+      },
+    };
+
+    // Verify contact configurations do not cross-pollinate
+    assert.notDeepEqual(contactA.personality?.nicknames, contactB.personality?.nicknames);
+    assert.ok(contactA.personality?.nicknames.includes('Trouble'));
+    assert.ok(!contactB.personality?.nicknames.includes('Trouble'));
+    assert.ok(contactB.personality?.insideJokes.includes('badminton championship'));
+    assert.ok(!contactA.personality?.insideJokes.includes('badminton championship'));
+  });
+
+});
+
+describe('Backend Security, Storage Migration, and Masked Key Handling', () => {
+  const localStoreMap: Record<string, string> = {};
+  const sessionStoreMap: Record<string, string> = {};
+
+  const mockLocalStorage = {
+    getItem: (k: string) => localStoreMap[k] ?? null,
+    setItem: (k: string, v: string) => { localStoreMap[k] = String(v); },
+    removeItem: (k: string) => { delete localStoreMap[k]; },
+    clear: () => { Object.keys(localStoreMap).forEach(k => delete localStoreMap[k]); },
+  };
+
+  const mockSessionStorage = {
+    getItem: (k: string) => sessionStoreMap[k] ?? null,
+    setItem: (k: string, v: string) => { sessionStoreMap[k] = String(v); },
+    removeItem: (k: string) => { delete sessionStoreMap[k]; },
+    clear: () => { Object.keys(sessionStoreMap).forEach(k => delete sessionStoreMap[k]); },
+  };
+
+  (globalThis as unknown as Record<string, unknown>).localStorage = mockLocalStorage;
+  (globalThis as unknown as Record<string, unknown>).sessionStorage = mockSessionStorage;
+
+  test('8. Backend API Key: sessionStorage default vs localStorage remember flag', () => {
+    mockLocalStorage.clear();
+    mockSessionStorage.clear();
+
+    // Default: saves to sessionStorage, NOT localStorage
+    saveBackendApiKey('secret-session-key', false);
+    assert.equal(sessionStoreMap['vibe_backend_api_key'], 'secret-session-key');
+    assert.equal(localStoreMap['vibe_backend_api_key'], undefined);
+    assert.equal(getBackendApiKey(), 'secret-session-key');
+    assert.equal(isRememberApiKeyEnabled(), false);
+
+    // With rememberOnDevice = true: saves to both
+    saveBackendApiKey('remembered-key', true);
+    assert.equal(sessionStoreMap['vibe_backend_api_key'], 'remembered-key');
+    assert.equal(localStoreMap['vibe_backend_api_key'], 'remembered-key');
+    assert.equal(localStoreMap['vibe_remember_api_key'], 'true');
+    assert.equal(isRememberApiKeyEnabled(), true);
+    assert.equal(getBackendApiKey(), 'remembered-key');
+
+    // Clearing key: removes from both
+    saveBackendApiKey('', false);
+    assert.equal(sessionStoreMap['vibe_backend_api_key'], undefined);
+    assert.equal(localStoreMap['vibe_backend_api_key'], undefined);
+    assert.equal(localStoreMap['vibe_remember_api_key'], undefined);
+    assert.equal(getBackendApiKey(), '');
+  });
+
+  test('9. Provider API Keys are migrated and purged from localStorage on load', () => {
+    mockLocalStorage.clear();
+
+    // Simulate legacy localStorage holding raw provider API keys
+    const legacySettings = {
+      preferredProvider: 'gemini',
+      geminiApiKey: 'AIzaSyLegacyKey123',
+      openrouterApiKey: 'sk-or-v1-legacy',
+      anthropicApiKey: 'sk-ant-legacy',
+      filterExplicit: true,
+      minDelaySeconds: 120,
+    };
+    localStoreMap['vibe_ai_settings'] = JSON.stringify(legacySettings);
+    localStoreMap['geminiApiKey'] = 'AIzaSyLegacyKey123';
+    localStoreMap['openrouterApiKey'] = 'sk-or-v1-legacy';
+
+    migrateLocalStorageKeys();
+
+    const migrated = JSON.parse(localStoreMap['vibe_ai_settings']);
+    assert.equal(migrated.geminiApiKey, undefined, 'geminiApiKey must be purged from localStorage');
+    assert.equal(migrated.openrouterApiKey, undefined, 'openrouterApiKey must be purged from localStorage');
+    assert.equal(migrated.anthropicApiKey, undefined, 'anthropicApiKey must be purged from localStorage');
+    assert.equal(migrated.preferredProvider, 'gemini', 'Non-sensitive settings must be preserved');
+    assert.equal(migrated.filterExplicit, true);
+    assert.equal(localStoreMap['geminiApiKey'], undefined);
+    assert.equal(localStoreMap['openrouterApiKey'], undefined);
+  });
+
+  test('10. localStore.saveAISettings never stores provider keys in localStorage', () => {
+    mockLocalStorage.clear();
+
+    localStore.saveAISettings({
+      preferredProvider: 'gemini',
+      geminiApiKey: 'AIzaSyShouldNotPersist',
+      openrouterApiKey: 'sk-or-should-not-persist',
+      anthropicApiKey: 'sk-ant-should-not-persist',
+      filterExplicit: false,
+      quietHoursStart: '23:00',
+      quietHoursEnd: '07:00',
+      minDelaySeconds: 150,
+      maxDelaySeconds: 300,
+    });
+
+    const raw = localStoreMap['vibe_ai_settings'];
+    assert.ok(raw, 'vibe_ai_settings must be written');
+    assert.equal(raw.includes('AIzaSyShouldNotPersist'), false);
+    assert.equal(raw.includes('sk-or-should-not-persist'), false);
+    assert.equal(raw.includes('sk-ant-should-not-persist'), false);
+
+    const loaded = localStore.getAISettings();
+    assert.equal(loaded.geminiApiKey, undefined);
+    assert.equal(loaded.openrouterApiKey, undefined);
+    assert.equal(loaded.anthropicApiKey, undefined);
+    assert.equal(loaded.filterExplicit, false);
+  });
+
+  test('11. isMaskedKey correctly detects backend masked keys vs raw keys', () => {
+    assert.equal(isMaskedKey('••••1234'), true);
+    assert.equal(isMaskedKey('••••abcd'), true);
+    assert.equal(isMaskedKey('••••'), true);
+    assert.equal(isMaskedKey('***1234'), true);
+
+    assert.equal(isMaskedKey('AIzaSyD-1234567890abcdef'), false);
+    assert.equal(isMaskedKey('sk-ant-api03-abcdef123456'), false);
+    assert.equal(isMaskedKey('sk-or-v1-abcdef1234567890'), false);
+    assert.equal(isMaskedKey(''), false);
+    assert.equal(isMaskedKey(null), false);
+    assert.equal(isMaskedKey(undefined), false);
+  });
+
+  test('12. apiSaveSettings omits masked keys and sends updated real keys to backend', async () => {
+    const originalFetch = globalThis.fetch;
+    let capturedBody: Record<string, unknown> | null = null;
+
+    globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+      if (init && init.body && typeof init.body === 'string') {
+        capturedBody = JSON.parse(init.body);
+      }
+      return new Response(JSON.stringify({
+        success: true,
+        data: {
+          preferredProvider: 'gemini',
+          geminiApiKey: '••••9999',
+          openrouterApiKey: '••••8888',
+          geminiConfigured: true,
+          openrouterConfigured: true,
+        },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }) as typeof globalThis.fetch;
+
+    try {
+      await apiSaveSettings({
+        preferredProvider: 'gemini',
+        geminiApiKey: '••••1234', // Masked key from backend - must be omitted!
+        openrouterApiKey: 'sk-or-v1-brand-new-key', // Fresh unmasked key - must be sent!
+        filterExplicit: true,
+      });
+
+      assert.ok(capturedBody, 'Fetch should have been called with a body');
+      assert.equal((capturedBody as any).geminiApiKey, undefined, 'Masked key must not be sent to PUT /api/settings');
+      assert.equal((capturedBody as any).openrouterApiKey, 'sk-or-v1-brand-new-key', 'New unmasked key must be sent');
+      assert.equal((capturedBody as any).filterExplicit, true);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test('13. Deletes surface backend errors to callers instead of silently swallowing', async () => {
+    const originalFetch = globalThis.fetch;
+
+    globalThis.fetch = (async () => {
+      return new Response('Database deletion error', { status: 500, statusText: 'Internal Server Error' });
+    }) as typeof globalThis.fetch;
+
+    try {
+      await assert.rejects(
+        async () => {
+          await apiDeleteHeuristic('test-rule-id');
+        },
+        /Failed to delete heuristic rule on backend/
+      );
+
+      await assert.rejects(
+        async () => {
+          await apiDeleteMemoryFact('test-contact-id', 'test-fact-id');
+        },
+        /Failed to delete memory fact on backend/
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});

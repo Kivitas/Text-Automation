@@ -1,0 +1,54 @@
+# Node.js dependencies and build output
+node_modules/
+dist/
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Local storage and persistent state
+backend/data/
+*.db
+*.sqlite
+browser-profile/
+backend/browser-profile/
+data/
+**/data/
+
+# Security credentials, certificates, keys, and encrypted archives
+*.pem
+*.key
+*.crt
+*.cert
+*.pfx
+*.p12
+*tskey*
+*.age
+*.gpg
+backup*.tar*
+
+# Cloudflare Wrangler and local dev files
+.wrangler/
+.dev.vars
+wrangler.toml.local
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# Test coverage and logs
+coverage/
+*.log
+.coverage
+htmlcov/
+
+# Python caches, virtualenvs, and test artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+env/
+ENV/

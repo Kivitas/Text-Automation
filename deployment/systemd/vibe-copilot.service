@@ -1,0 +1,25 @@
+[Unit]
+Description=Vibe Copilot 24/7 Automation Service (Docker Compose)
+Documentation=https://github.com/vibe-copilot
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/home/ubuntu/vibe
+ExecStart=/usr/bin/docker compose -f deployment/docker-compose.yml up -d --remove-orphans
+ExecStop=/usr/bin/docker compose -f deployment/docker-compose.yml down
+ExecReload=/usr/bin/docker compose -f deployment/docker-compose.yml restart
+TimeoutStartSec=0
+TimeoutStopSec=60
+
+# Process & execution security
+KillMode=mixed
+Restart=no
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

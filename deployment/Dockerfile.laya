@@ -1,0 +1,51 @@
+# Dockerfile for Laya (convaiinnovations/laya | NandhaKishorM/laya) System-1 Decision Service
+FROM python:3.11-slim-bookworm
+
+ENV PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV LAYA_PORT=8000
+ENV LAYA_HOST=0.0.0.0
+ENV HOME=/home/layauser
+
+WORKDIR /app
+
+# Build ARG to optionally install full neural weights & dependencies (torch/transformers/laya)
+# Default is lightweight mode (fastapi, uvicorn, pydantic, calibrated matrix)
+ARG WITH_NEURAL=false
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create non-root user
+RUN groupadd -r layauser && \
+    useradd -r -g layauser -d /home/layauser -m layauser && \
+    chown -R layauser:layauser /app /home/layauser
+
+# Copy dependency specifications
+COPY laya_service/requirements.txt ./
+COPY laya_service/requirements-neural.txt ./
+
+# Conditionally install lightweight vs full neural dependencies
+RUN if [ "$WITH_NEURAL" = "true" ] ; then \
+        echo "Building with full neural stack..." && \
+        pip install --no-cache-dir -r requirements-neural.txt ; \
+    else \
+        echo "Building lightweight variant..." && \
+        pip install --no-cache-dir -r requirements.txt ; \
+    fi
+
+COPY laya_service/ ./
+RUN chown -R layauser:layauser /app /home/layauser
+
+EXPOSE 8000
+
+# Healthcheck
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD curl -f http://127.0.0.1:8000/health || exit 1
+
+# Switch to non-root user
+USER layauser
+
+CMD ["python", "server.py"]

@@ -1,0 +1,91 @@
+# Gitleaks Configuration for Vibe Copilot Workspace
+# Reference: https://github.com/gitleaks/gitleaks
+
+title = "Vibe Security - Gitleaks Configuration"
+
+[allowlist]
+description = "Global allowlist for harmless placeholders, documentation, and test fixtures"
+paths = [
+  '''(?i)\.env\.example$''',
+  '''(?i)backend/\.env\.example$''',
+  '''(?i)frontend/\.env\.example$''',
+  '''(?i)README\.md$''',
+  '''(?i)deployment/README\.md$''',
+  '''(?i)backend/src/test/.*''',
+  '''(?i)frontend/src/test/.*''',
+  '''(?i)laya_service/tests/.*''',
+  '''(?i)package-lock\.json$''',
+  '''(?i)\.gitleaks\.toml$''',
+  '''(?i)SECURITY\.md$''',
+  '''(?i)\.github/workflows/security\.yml$'''
+]
+regexes = [
+  '''(?i)your-secure-random-vibe-api-key''',
+  '''(?i)your-secure-random-key''',
+  '''(?i)your-supabase-service-role-key''',
+  '''(?i)your-gemini-key''',
+  '''(?i)your-openrouter-key''',
+  '''(?i)your-anthropic-key''',
+  '''(?i)your-project\.supabase\.co''',
+  '''(?i)test-secret-key-xyz''',
+  '''(?i)ws-secret-token-789''',
+  '''(?i)set VIBE_API_KEY''',
+  '''eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\.\.\.'''
+]
+
+# 1. Google Gemini API Key
+[[rules]]
+id = "gemini-api-key"
+description = "Detected Google Gemini / Generative AI API Key"
+regex = '''\bAIza[0-9A-Za-z\-_]{35}\b'''
+keywords = ["AIza", "gemini"]
+
+# 2. Anthropic Claude API Key
+[[rules]]
+id = "anthropic-api-key"
+description = "Detected Anthropic Claude API Key"
+regex = '''\bsk-ant-[a-zA-Z0-9_\-\.]{20,}\b'''
+keywords = ["sk-ant-", "anthropic"]
+
+# 3. OpenRouter API Key
+[[rules]]
+id = "openrouter-api-key"
+description = "Detected OpenRouter API Key"
+regex = '''\bsk-or-[a-zA-Z0-9_\-\.]{20,}\b'''
+keywords = ["sk-or-", "openrouter"]
+
+# 4. Supabase Service Role JWT
+[[rules]]
+id = "supabase-service-role-jwt"
+description = "Detected Supabase Service Role JWT or Secret Key"
+regex = '''(?i)(?:SUPABASE_SERVICE_ROLE_KEY|SUPABASE_KEY|service_role).{0,25}['"]?(ey[A-Za-z0-9_\-]{20,}\.ey[A-Za-z0-9_\-]{20,}\.[A-Za-z0-9_\-]+)['"]?'''
+keywords = ["supabase", "service_role"]
+
+# 5. Cloudflare Tokens
+[[rules]]
+id = "cloudflare-token"
+description = "Detected Cloudflare API Token or Global API Key"
+regex = '''(?i)(?:CLOUDFLARE|CF)_[A-Z0-9_]*(?:TOKEN|KEY)\s*[:=]\s*['"]?([a-zA-Z0-9_\-]{30,})['"]?'''
+keywords = ["cloudflare", "cloudflared"]
+
+# 6. Tailscale Auth Key
+[[rules]]
+id = "tailscale-auth-key"
+description = "Detected Tailscale Auth Key or Ephemeral Node Key"
+regex = '''\btskey-(?:auth-)?[a-zA-Z0-9_\-]{10,}\b'''
+keywords = ["tskey", "tskey-auth"]
+
+# 7. Vibe Shared Secret API Key
+[[rules]]
+id = "vibe-api-key"
+description = "Detected Vibe API Key Secret"
+regex = '''(?i)\bVIBE_API_KEY\s*[:=]\s*['"]?([a-zA-Z0-9_\-]{16,})['"]?'''
+keywords = ["VIBE_API_KEY", "vibe_api_key"]
+[rules.allowlist]
+regexes = [
+  '''your-secure-random-vibe-api-key''',
+  '''your-secure-random-key''',
+  '''test-secret-key-xyz''',
+  '''ws-secret-token-789''',
+  '''set VIBE_API_KEY'''
+]

@@ -1,0 +1,77 @@
+// ==============================================================================
+// Tailscale ACL Policy for Vibe Copilot VPS Deployment
+// ==============================================================================
+// How to apply:
+// 1. Open Tailscale Admin Console: https://login.tailscale.com/admin/acls
+// 2. Paste or merge the rules below into your Access Controls policy.
+// 3. Update "group:owners" with your actual Tailscale login email.
+//
+// Security Objectives:
+// - tag:vibe-server is assigned to the Oracle Cloud ARM64 VPS.
+// - Only devices belonging to group:owners (or autogroup:admin) can connect.
+// - Ingress is strictly limited to HTTPS port 443 (Tailscale Serve).
+// - Port 3001, 8000, and unencrypted HTTP are completely unreachable.
+// - SSH is managed exclusively via Tailscale SSH in 'check' mode (requires
+//   periodic MFA / Tailscale re-authentication every 12 hours).
+// - Tailscale Funnel (public ingress) is explicitly forbidden / not enabled.
+// ==============================================================================
+{
+  // Groups of human administrators/owners
+  "groups": {
+    "group:owners": [
+      "user@example.com", // <-- Replace with your Tailscale account email
+    ],
+  },
+
+  // Define tag ownership: only owners/admins can tag nodes as vibe-server
+  "tagOwners": {
+    "tag:vibe-server": ["group:owners", "autogroup:admin"],
+  },
+
+  // Access Control Lists (ACLs)
+  "acls": [
+    // Rule 1: Allow owners to access the Vibe web UI & API over HTTPS port 443 only
+    {
+      "action": "accept",
+      "src": ["group:owners", "autogroup:admin"],
+      "dst": ["tag:vibe-server:443"],
+    },
+
+    // Strict default: No access permitted to port 22 (SSH handled via tailscale ssh block below),
+    // port 3001 (Node API), or port 8000 (Laya service).
+  ],
+
+  // Tailscale SSH Access Controls
+  // Tailscale SSH replaces traditional SSH key distribution with cryptographic node identity.
+  // "check" mode enforces multi-factor or web re-authentication before SSH access is granted.
+  "ssh": [
+    {
+      "action": "check",
+      "src": ["group:owners", "autogroup:admin"],
+      "dst": ["tag:vibe-server"],
+      "users": ["ubuntu", "root", "autogroup:nonroot"],
+      "checkPeriod": "12h",
+    },
+  ],
+
+  // Node attributes (Tailscale Funnel is disabled by omitting funnel declarations)
+  "nodeAttrs": [
+    // By default, nodes cannot expose themselves via Tailscale Funnel to the public internet
+  ],
+
+  // Automated policy validation tests
+  "tests": [
+    {
+      "src": "group:owners",
+      "accept": [
+        "tag:vibe-server:443"
+      ],
+      "deny": [
+        "tag:vibe-server:22",
+        "tag:vibe-server:3001",
+        "tag:vibe-server:8000",
+        "tag:vibe-server:80"
+      ],
+    },
+  ],
+}

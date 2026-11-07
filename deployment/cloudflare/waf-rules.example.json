@@ -1,0 +1,62 @@
+{
+  "description": "Example Cloudflare WAF Custom Rules & Rate Limiting Configurations for Vibe Copilot",
+  "waf_custom_rules": [
+    {
+      "description": "Enforce Cloudflare Access or Service Token on API Hostname",
+      "action": "block",
+      "expression": "(http.host eq \"api.yourdomain.com\" and not any(http.request.headers[\"cf-access-client-id\"][*] ne \"\") and not any(http.request.headers[\"cookie\"][*] contains \"CF_Authorization\"))",
+      "note": "Blocks all requests to api.yourdomain.com that bypass Cloudflare Access"
+    },
+    {
+      "description": "Block High Threat Scores & Suspicious Automated Scanners",
+      "action": "managed_challenge",
+      "expression": "(cf.threat_score gt 15 or cf.client.bot or cf.bot_management.score lt 20)",
+      "note": "Challenges automated bots and high-threat IP addresses before hitting the origin"
+    },
+    {
+      "description": "Enforce Legitimate Browser User-Agents & Security Headers",
+      "action": "block",
+      "expression": "(http.host eq \"api.yourdomain.com\" and (http.user_agent eq \"\" or http.user_agent contains \"sqlmap\" or http.user_agent contains \"nikto\"))",
+      "note": "Blocks basic automated vulnerability scanners"
+    }
+  ],
+  "rate_limiting_rules": [
+    {
+      "description": "Rate Limit Expensive AI Suggestion & Laya Analysis Endpoints",
+      "action": "block",
+      "expression": "(http.host eq \"api.yourdomain.com\" and (http.request.uri.path matches \"^/api/suggest/.*\" or http.request.uri.path matches \"^/api/reports/.*\"))",
+      "characteristics": [
+        "cf.colo.id",
+        "ip.src"
+      ],
+      "period": 60,
+      "requests_per_period": 30,
+      "mitigation_timeout": 300,
+      "note": "Limits AI generation requests to 30 calls per minute per IP to protect LLM quotas and CPU"
+    },
+    {
+      "description": "Rate Limit Outbound Message Dispatching",
+      "action": "block",
+      "expression": "(http.host eq \"api.yourdomain.com\" and http.request.uri.path matches \"^/api/messages/.*\")",
+      "characteristics": [
+        "ip.src"
+      ],
+      "period": 60,
+      "requests_per_period": 60,
+      "mitigation_timeout": 120,
+      "note": "Protects against spam loops and automated runaway script triggers"
+    },
+    {
+      "description": "Rate Limit Rule Configuration Modifications",
+      "action": "block",
+      "expression": "(http.host eq \"api.yourdomain.com\" and http.request.uri.path matches \"^/api/rules.*\" and http.request.method in {\"POST\" \"PUT\" \"DELETE\"})",
+      "characteristics": [
+        "ip.src"
+      ],
+      "period": 60,
+      "requests_per_period": 20,
+      "mitigation_timeout": 600,
+      "note": "Prevents brute-force or rapid state manipulation on heuristics rules"
+    }
+  ]
+}

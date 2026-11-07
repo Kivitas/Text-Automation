@@ -1,0 +1,53 @@
+name: Bug Report
+description: File a bug report to help improve Vibe
+title: "[BUG]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report an issue! Please do not report security vulnerabilities here; consult [SECURITY.md](../SECURITY.md) instead.
+  - type: textarea
+    id: description
+    attributes:
+      label: Bug Description
+      description: A clear and concise description of what the bug is.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to Reproduce
+      description: How do we reproduce this behavior?
+      placeholder: |
+        1. Start backend with ...
+        2. Call endpoint ...
+        3. See error ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What did you expect to happen?
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Component
+      options:
+        - Backend REST API
+        - Browser Automator / Playwright
+        - WebSocket Stream
+        - Frontend UI
+        - Laya Decision Service
+        - Deployment / Tailscale / Cloudflare
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment Details
+      description: OS version, Node version, Docker setup, etc.
+      placeholder: "OS: Oracle Linux 9 ARM64 / Node: 22.14.0 / Browser: Chromium 130"

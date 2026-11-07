@@ -1,0 +1,245 @@
+# GitHub Actions Security Workflow for Vibe Copilot
+#
+# SUPPLY CHAIN SECURITY NOTE:
+# Third-party actions are referenced by major version tags for compatibility.
+# TODO: In accordance with hardening guidelines, pin the following third-party actions to full immutable commit SHAs:
+#   - actions/checkout (currently @v4)
+#   - actions/setup-node (currently @v4)
+#   - actions/upload-artifact (currently @v4)
+#   - gitleaks/gitleaks-action (currently @v2)
+#   - github/codeql-action/init (currently @v3)
+#   - github/codeql-action/analyze (currently @v3)
+#   - github/codeql-action/upload-sarif (currently @v3)
+#   - aquasecurity/trivy-action (currently @master)
+
+name: Security
+
+on:
+  push:
+    branches: [ "main", "master", "develop" ]
+  pull_request:
+    branches: [ "main", "master", "develop" ]
+  schedule:
+    # Run weekly on Monday at 04:00 UTC
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # -------------------------------------------------------------------------
+  # Job 1: Gitleaks Secret Scanning (Full History)
+  # -------------------------------------------------------------------------
+  gitleaks:
+    name: Gitleaks Secret Scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository (full history required for secret scan)
+        # TODO: Pin actions/checkout to commit SHA
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks Secret Detector
+        # TODO: Pin gitleaks/gitleaks-action to commit SHA
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+
+  # -------------------------------------------------------------------------
+  # Job 2: CodeQL SAST Analysis (JavaScript/TypeScript and Python)
+  # -------------------------------------------------------------------------
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [ 'javascript-typescript', 'python' ]
+    steps:
+      - name: Checkout repository
+        # TODO: Pin actions/checkout to commit SHA
+        uses: actions/checkout@v4
+
+      - name: Initialize CodeQL
+        # TODO: Pin github/codeql-action/init to commit SHA
+        uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+          queries: +security-extended,security-and-quality
+
+      - name: Perform CodeQL Analysis
+        # TODO: Pin github/codeql-action/analyze to commit SHA
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:${{ matrix.language }}"
+
+  # -------------------------------------------------------------------------
+  # Job 3: NPM Dependency Audit (Backend and Frontend)
+  # -------------------------------------------------------------------------
+  npm-audit:
+    name: NPM Audit
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        # TODO: Pin actions/checkout to commit SHA
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22.14.0
+        # TODO: Pin actions/setup-node to commit SHA
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.14.0'
+
+      - name: Audit Backend Dependencies (Fail on HIGH/CRITICAL)
+        working-directory: backend
+        run: |
+          echo "Auditing backend npm dependencies..."
+          npm audit --audit-level=high
+
+      - name: Audit Frontend Dependencies (Fail on HIGH/CRITICAL)
+        working-directory: frontend
+        run: |
+          echo "Auditing frontend npm dependencies..."
+          npm audit --audit-level=high
+
+  # -------------------------------------------------------------------------
+  # Job 4: Trivy Filesystem & Configuration Scan (Dockerfiles & Compose)
+  # -------------------------------------------------------------------------
+  trivy-fs-config:
+    name: Trivy Filesystem & Config Scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout repository
+        # TODO: Pin actions/checkout to commit SHA
+        uses: actions/checkout@v4
+
+      - name: Ensure Trivy ignore file exists
+        run: |
+          if [ ! -f .trivyignore ]; then
+            touch .trivyignore
+          fi
+
+      - name: Run Trivy Vulnerability & Misconfiguration Scan (SARIF output)
+        # TODO: Pin aquasecurity/trivy-action to commit SHA
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'fs,config'
+          scan-ref: '.'
+          severity: 'CRITICAL,HIGH'
+          format: 'sarif'
+          output: 'trivy-fs-results.sarif'
+          trivyignores: '.trivyignore'
+        continue-on-error: true
+
+      - name: Upload Trivy FS SARIF to GitHub Security tab
+        # TODO: Pin github/codeql-action/upload-sarif to commit SHA
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: 'trivy-fs-results.sarif'
+          category: 'trivy-fs'
+        continue-on-error: true
+
+      - name: Enforce Trivy Quality Gate (Fail on HIGH/CRITICAL)
+        # TODO: Pin aquasecurity/trivy-action to commit SHA
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'fs,config'
+          scan-ref: '.'
+          severity: 'CRITICAL,HIGH'
+          format: 'table'
+          exit-code: '1'
+          trivyignores: '.trivyignore'
+
+  # -------------------------------------------------------------------------
+  # Job 5: Trivy Container Image Scan (Backend & Laya)
+  # -------------------------------------------------------------------------
+  trivy-image-scan:
+    name: Trivy Container Image Scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout repository
+        # TODO: Pin actions/checkout to commit SHA
+        uses: actions/checkout@v4
+
+      - name: Ensure Trivy ignore file exists
+        run: |
+          if [ ! -f .trivyignore ]; then
+            touch .trivyignore
+          fi
+
+      - name: Build Backend Docker Image
+        run: docker build -f deployment/Dockerfile -t vibe-backend:security-scan .
+
+      - name: Build Laya Microservice Docker Image
+        run: docker build -f deployment/Dockerfile.laya -t vibe-laya:security-scan .
+
+      - name: Scan Backend Container Image (Fail on HIGH/CRITICAL)
+        # TODO: Pin aquasecurity/trivy-action to commit SHA
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: 'vibe-backend:security-scan'
+          format: 'table'
+          exit-code: '1'
+          severity: 'CRITICAL,HIGH'
+          trivyignores: '.trivyignore'
+
+      - name: Scan Laya Container Image (Fail on HIGH/CRITICAL)
+        # TODO: Pin aquasecurity/trivy-action to commit SHA
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: 'vibe-laya:security-scan'
+          format: 'table'
+          exit-code: '1'
+          severity: 'CRITICAL,HIGH'
+          trivyignores: '.trivyignore'
+
+  # -------------------------------------------------------------------------
+  # Job 6: SBOM Generation & Artifact Upload (CycloneDX)
+  # -------------------------------------------------------------------------
+  sbom:
+    name: SBOM Generation (CycloneDX)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        # TODO: Pin actions/checkout to commit SHA
+        uses: actions/checkout@v4
+
+      - name: Generate CycloneDX SBOM for Repository Filesystem
+        # TODO: Pin aquasecurity/trivy-action to commit SHA
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          format: 'cyclonedx'
+          output: 'vibe-repo.cyclonedx.json'
+
+      - name: Upload CycloneDX SBOM as Artifact
+        # TODO: Pin actions/upload-artifact to commit SHA
+        uses: actions/upload-artifact@v4
+        with:
+          name: vibe-sbom-cyclonedx
+          path: 'vibe-repo.cyclonedx.json'
+          retention-days: 30

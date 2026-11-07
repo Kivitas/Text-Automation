@@ -1,0 +1,59 @@
+{
+  "model": "convaiinnovations/laya-messaging-v1",
+  "num_examples": 104,
+  "native_fitted": false,
+  "weights": {
+    "current_message_intent": 0.25,
+    "conversation_context": 0.25,
+    "relationship_profile": 0.2,
+    "emotional_situation": 0.15,
+    "contact_personality": 0.1,
+    "historical_preferences": 0.05
+  },
+  "intent_priors": {
+    "humor_hyperbole": 0.0481,
+    "serious_distress": 0.0865,
+    "venting_casual": 0.0577,
+    "testing_waters": 0.0865,
+    "roast_banter": 0.0481,
+    "flirty_tease": 0.0577,
+    "explicit_spicy_18plus": 0.0577,
+    "dry_low_effort": 0.0673,
+    "conversation_restart": 0.0481,
+    "greeting": 0.0481,
+    "playful_accusation": 0.0673,
+    "question_personal": 0.0385,
+    "question_flipped": 0.0385,
+    "status_check": 0.0481,
+    "compliment": 0.0385,
+    "making_plans": 0.0481,
+    "late_night_check_in": 0.0385,
+    "storytelling": 0.0385,
+    "closing": 0.0385
+  },
+  "intent_to_default_strategy": {
+    "humor_hyperbole": "match_energy",
+    "serious_distress": "de_escalate",
+    "venting_casual": "match_energy",
+    "testing_waters": "reassurance",
+    "roast_banter": "be_sarcastic",
+    "flirty_tease": "be_affectionate",
+    "explicit_spicy_18plus": "match_energy",
+    "dry_low_effort": "empathetic_clarification",
+    "conversation_restart": "ask_followup_question",
+    "greeting": "playful_teasing",
+    "playful_accusation": "be_affectionate",
+    "question_personal": "give_direct_answer",
+    "question_flipped": "give_direct_answer",
+    "status_check": "be_supportive",
+    "compliment": "be_affectionate",
+    "making_plans": "give_direct_answer",
+    "late_night_check_in": "playful_teasing",
+    "storytelling": "ask_followup_question",
+    "closing": "playful_teasing"
+  },
+  "high_stakes_approval_intents": [
+    "serious_distress",
+    "testing_waters"
+  ]
+}

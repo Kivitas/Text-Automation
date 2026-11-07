@@ -1,0 +1,45 @@
+# ==============================================================================
+# Docker Compose Example: Named Cloudflare Tunnel Service
+# ==============================================================================
+# Use this service definition to configure the Named Tunnel in
+# deployment/docker-compose.yml for production deployments.
+#
+# Obtain TUNNEL_TOKEN from:
+#   Zero Trust Dashboard -> Networks -> Tunnels -> Create Tunnel (Cloudflared)
+# Or via CLI:
+#   cloudflared tunnel token <TUNNEL_NAME_OR_ID>
+#
+# Run with:
+#   TUNNEL_TOKEN=<token> docker compose --profile tunnel up -d
+# ==============================================================================
+
+services:
+  vibe-tunnel:
+    image: cloudflare/cloudflared:2024.11.0
+    container_name: vibe-cloudflare-tunnel
+    restart: unless-stopped
+    profiles:
+      - tunnel
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # Named tunnel execution using token
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${TUNNEL_TOKEN:-${CLOUDFLARE_TUNNEL_TOKEN:?set TUNNEL_TOKEN}}
+    # Alternatively, when using credentials.json + config.yml:
+    # volumes:
+    #   - ./cloudflare/tunnel-config.yml:/etc/cloudflared/config.yml:ro
+    #   - ./cloudflare/credentials.json:/etc/cloudflared/credentials.json:ro
+    # command: tunnel --no-autoupdate --config /etc/cloudflared/config.yml run
+    networks:
+      - vibe-internal
+      - vibe-external
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    depends_on:
+      - vibe-backend

@@ -1,0 +1,26 @@
+[Unit]
+Description=Vibe Copilot Encrypted Volume Backup Service
+Documentation=file:///home/ubuntu/vibe/deployment/docs/VPS-SECURITY.md
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/home/ubuntu/vibe
+EnvironmentFile=-/etc/default/vibe-backup
+ExecStart=/home/ubuntu/vibe/deployment/backup.sh --output-dir /var/backups/vibe --retention-days 14
+
+# Security Hardening
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=/var/backups/vibe /tmp
+NoNewPrivileges=true
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+
+# Resource Limits
+MemoryMax=1G
+CPUQuota=80%
+StandardOutput=journal
+StandardError=journal

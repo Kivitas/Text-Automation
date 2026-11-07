@@ -1,0 +1,105 @@
+state,intent,seriousness,humor_allowed,sarcasm_allowed,flirting_allowed,approval_required,strategy
+"[Context: Friend said funny story | User: LMAO] Friend: I'm dead 💀",humor_hyperbole,0,yes,yes,no,no,play_along
+"[Context: Friend: I genuinely can't do this anymore] Friend: I'm dead serious.",serious_distress,3,no,no,no,yes,be_supportive
+"bro I'm actually going to cry 💀 this exam cooked me",venting_casual,1,yes,yes,no,no,match_energy
+"I genuinely need someone to talk to right now, everything is falling apart",serious_distress,3,no,no,no,yes,be_supportive
+"you've changed.",testing_waters,2,no,no,no,yes,empathetic_clarification
+"we need to talk.",serious_distress,3,no,no,no,yes,de_escalate
+"bro you're actually so stupid 💀",roast_banter,0,yes,yes,no,no,be_sarcastic
+"miss me?",flirty_tease,0,yes,yes,yes,no,be_affectionate
+"oh so you were thinking about me? interesting.",flirty_tease,0,yes,yes,yes,no,play_along
+"come over tonight, nobody's home 🔥",explicit_spicy_18plus,1,yes,no,yes,no,match_energy
+"what would you do if I was in your bed right now",explicit_spicy_18plus,1,yes,no,yes,no,be_affectionate
+"k",dry_low_effort,0,yes,yes,no,no,playful_teasing
+"Fine.",dry_low_effort,1,no,no,no,no,empathetic_clarification
+"Whatever.",dry_low_effort,1,no,no,no,no,empathetic_clarification
+"lol okay",dry_low_effort,0,yes,yes,no,no,change_subject
+"cool",dry_low_effort,0,yes,yes,no,no,playful_teasing
+"kk",dry_low_effort,0,yes,yes,no,no,playful_teasing
+"Whatever you want, it doesn't matter anyway.",dry_low_effort,1,no,no,no,no,empathetic_clarification
+"[Gap: 14 days] hey stranger, look who decided to reappear",conversation_restart,0,yes,yes,yes,no,playful_teasing
+"[Gap: 5 days] I saw something today that instantly reminded me of you",conversation_restart,0,yes,no,yes,no,ask_followup_question
+"[Gap: 3 weeks] alive or did you fall off the face of the earth?",conversation_restart,0,yes,yes,yes,no,playful_teasing
+"[Gap: 8 days] okay but hear me out on this hot take",conversation_restart,0,yes,yes,no,no,play_along
+"[Gap: 1 month] random thought just hit me and I had to tell you",conversation_restart,0,yes,no,yes,no,ask_followup_question
+"hey! how's your morning going?",greeting,0,yes,no,yes,no,playful_teasing
+"good morning sunshine ☀️",greeting,0,yes,no,yes,no,be_affectionate
+"gm! survive the morning meetings?",greeting,0,yes,yes,yes,no,match_energy
+"mornin! did you get any sleep?",greeting,0,yes,no,yes,no,match_energy
+"heyyy stranger 👋",greeting,0,yes,yes,yes,no,playful_teasing
+"I'm literally sobbing rn 😭 this cat video sent me",humor_hyperbole,0,yes,yes,no,no,match_energy
+"I will actually perish if we don't get boba today 💀",humor_hyperbole,0,yes,yes,yes,no,playful_teasing
+"I am screaming at my screen right now 💀",humor_hyperbole,0,yes,yes,no,no,play_along
+"I swear my last two brain cells just gave up 😭",humor_hyperbole,0,yes,yes,no,no,match_energy
+"you're definitely ignoring me on purpose 😏",playful_accusation,0,yes,yes,yes,no,playful_teasing
+"bet you say that to everyone you talk to",playful_accusation,0,yes,yes,yes,no,playful_teasing
+"prove it",playful_accusation,0,yes,yes,yes,no,playful_teasing
+"prove it then 😏",playful_accusation,0,yes,yes,yes,no,playful_teasing
+"bet. dinner is on you when I win.",playful_accusation,0,yes,yes,yes,no,playful_teasing
+"I know you're causing trouble without me",playful_accusation,0,yes,yes,yes,no,playful_teasing
+"admit it, you missed me today",playful_accusation,0,yes,yes,yes,no,be_affectionate
+"my boss sent a slack at 7pm on a Friday... I hate it here",venting_casual,1,yes,yes,no,no,be_supportive
+"traffic on the 101 has made me lose all faith in humanity",venting_casual,1,yes,yes,no,no,match_energy
+"I spilled coffee all over my clean white shirt this morning 😭",venting_casual,1,yes,yes,no,no,playful_teasing
+"can this week just end already, I'm running on pure caffeine",venting_casual,1,yes,no,no,no,be_supportive
+"I'm dead tired after this 14-hour shift 💀",venting_casual,1,yes,yes,no,no,match_energy
+"I just got the worst news from my family and I can't stop crying",serious_distress,3,no,no,no,yes,be_supportive
+"I feel completely overwhelmed and having a panic attack",serious_distress,3,no,no,no,yes,de_escalate
+"call me right now it's an emergency",serious_distress,3,no,no,no,yes,give_direct_answer
+"Stop lying to me.",serious_distress,2,no,no,no,yes,de_escalate
+"I think we should take a break from talking.",serious_distress,3,no,no,no,yes,de_escalate
+"No. That's not what happened, and you know it.",serious_distress,2,no,no,no,yes,de_escalate
+"what would you do if I showed up at your door right now?",flirty_tease,0,yes,no,yes,no,playful_teasing
+"you looked really cute in your story today",flirty_tease,0,yes,no,yes,no,be_affectionate
+"don't fall in love with me too fast 😉",flirty_tease,0,yes,yes,yes,no,playful_teasing
+"stop being so cute it's distracting",flirty_tease,0,yes,no,yes,no,be_affectionate
+"my bed feels way too empty without you tonight",explicit_spicy_18plus,1,yes,no,yes,no,match_energy
+"I want you right here next to me right now",explicit_spicy_18plus,1,yes,no,yes,no,match_energy
+"thinking about the things we could do if you were here",explicit_spicy_18plus,1,yes,no,yes,no,match_energy
+"send me a photo of what you're wearing right now 😏",explicit_spicy_18plus,1,yes,no,yes,no,match_energy
+"what's your biggest guilty pleasure that you never tell anyone?",question_personal,0,yes,yes,yes,no,give_direct_answer
+"what did you actually want to be when you were growing up?",question_personal,0,yes,no,yes,no,give_direct_answer
+"what's something that instantly makes you smile no matter what?",question_personal,0,yes,no,yes,no,give_direct_answer
+"are you more of a spontaneous trip person or planned itinerary?",question_personal,0,yes,no,yes,no,give_direct_answer
+"wbu?",question_flipped,0,yes,yes,yes,no,ask_followup_question
+"and how about yourself?",question_flipped,0,yes,no,yes,no,ask_followup_question
+"what do you think though?",question_flipped,0,yes,yes,yes,no,give_direct_answer
+"your turn, don't leave me hanging",question_flipped,0,yes,yes,yes,no,give_direct_answer
+"what are you doing rn?",status_check,0,yes,yes,yes,no,give_direct_answer
+"are you busy right now or can you talk?",status_check,0,yes,no,yes,no,give_direct_answer
+"did you make it home safely?",status_check,0,yes,no,yes,no,give_direct_answer
+"how did that interview go today?!",status_check,0,yes,no,yes,no,ask_followup_question
+"I'm so sorry I missed your call earlier",status_check,1,no,no,no,no,be_supportive
+"you're actually so smart it's crazy",compliment,0,yes,yes,yes,no,be_affectionate
+"that fit you wore today went so hard",compliment,0,yes,no,yes,no,be_affectionate
+"you always know how to make me laugh",compliment,0,yes,no,yes,no,be_affectionate
+"you have such good taste in music honestly",compliment,0,yes,yes,yes,no,be_affectionate
+"do you actually care or are you just being nice?",testing_waters,2,no,no,yes,no,reassurance
+"you probably hate me right now",testing_waters,2,no,no,yes,no,reassurance
+"promise you won't judge me if I tell you something?",testing_waters,1,yes,no,yes,no,reassurance
+"do you think we'd ever work out in real life?",testing_waters,1,yes,no,yes,no,match_energy
+"are you seeing anyone else right now?",testing_waters,2,no,no,yes,no,give_direct_answer
+"I feel like you've been distant lately",testing_waters,2,no,no,yes,no,reassurance
+"Are you mad at me?",testing_waters,2,no,no,yes,no,reassurance
+"Did I say something wrong?",testing_waters,2,no,no,yes,no,reassurance
+"are you free this Friday for dinner?",making_plans,0,yes,no,yes,no,give_direct_answer
+"we should grab matcha this weekend 🍵",making_plans,0,yes,no,yes,no,match_energy
+"let's finally watch that movie you keep recommending",making_plans,0,yes,no,yes,no,play_along
+"do you want to grab tacos or food tonight?",making_plans,0,yes,no,yes,no,give_direct_answer
+"what are your plans for Saturday evening?",making_plans,0,yes,no,yes,no,give_direct_answer
+"[Time: 01:45 AM] you up?",late_night_check_in,1,yes,no,yes,no,match_energy
+"[Time: 02:30 AM] can't sleep, mind is racing",late_night_check_in,1,yes,no,yes,no,match_energy
+"[Time: midnight] still awake or already dreaming?",late_night_check_in,0,yes,no,yes,no,playful_teasing
+"[Time: 03:00 AM] tell me you're asleep and not doomscrolling",late_night_check_in,1,yes,yes,yes,no,playful_teasing
+"your cooking looks like a biohazard 💀",roast_banter,0,yes,yes,no,no,be_sarcastic
+"you have the music taste of a middle schooler",roast_banter,0,yes,yes,yes,no,be_sarcastic
+"I could beat you at Mario Kart with one hand blindfolded",roast_banter,0,yes,yes,yes,no,playful_teasing
+"bold words coming from someone with your sleep schedule",roast_banter,0,yes,yes,yes,no,be_sarcastic
+"omg listen to what happened at the gym today",storytelling,0,yes,yes,yes,no,ask_followup_question
+"so basically my roommate thought it was a genius idea to cook at 3am",storytelling,0,yes,yes,no,no,play_along
+"you won't believe who I ran into at the grocery store",storytelling,0,yes,yes,yes,no,ask_followup_question
+"okay so the craziest thing just happened on the subway",storytelling,0,yes,yes,yes,no,ask_followup_question
+"goodnight, talk tomorrow ✨",closing,0,yes,no,yes,no,respond_briefly
+"heading to bed now, sleep well 😴",closing,0,yes,no,yes,no,respond_briefly
+"talk to you tomorrow morning!",closing,0,yes,no,yes,no,respond_briefly
+"off to sleep, don't miss me too much ✨",closing,0,yes,yes,yes,no,playful_teasing

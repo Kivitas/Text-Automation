@@ -1,0 +1,35 @@
+# GitHub CODEOWNERS for Vibe Copilot
+# Reference: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+#
+# Replace placeholders (@placeholder-owner, @placeholder-security, etc.)
+# with your actual GitHub usernames or team slugs (e.g. @octocat, @org/security-team).
+
+# Global default owner for repository
+* @placeholder-owner
+
+# Security Policies, Workflows, and Tooling
+SECURITY.md                                     @placeholder-security @placeholder-owner
+.gitleaks.toml                                  @placeholder-security @placeholder-owner
+.pre-commit-config.yaml                         @placeholder-security @placeholder-owner
+.github/dependabot.yml                          @placeholder-security @placeholder-owner
+.github/workflows/security.yml                  @placeholder-security @placeholder-owner
+.github/pull_request_template.md                @placeholder-security @placeholder-owner
+.github/CODEOWNERS                              @placeholder-security @placeholder-owner
+
+# CI/CD Workflows
+.github/workflows/                              @placeholder-devops @placeholder-owner
+
+# Infrastructure and Deployment
+/deployment/                                    @placeholder-devops @placeholder-owner
+
+# Backend Service
+/backend/                                       @placeholder-backend-lead @placeholder-owner
+
+# Frontend Application
+/frontend/                                      @placeholder-frontend-lead @placeholder-owner
+
+# Laya Decision Microservice & ML Models
+/laya_service/                                  @placeholder-ml-lead @placeholder-owner
+
+# Shared Types & Contracts
+/shared/                                        @placeholder-backend-lead @placeholder-frontend-lead

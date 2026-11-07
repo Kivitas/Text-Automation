@@ -1,0 +1,14 @@
+[Unit]
+Description=Daily Encrypted Volume Backup for Vibe Copilot
+Documentation=file:///home/ubuntu/vibe/deployment/docs/VPS-SECURITY.md
+
+[Timer]
+# Run every day at 03:30 UTC during low-traffic hours
+OnCalendar=*-*-* 03:30:00 UTC
+# If the machine was offline at trigger time, run immediately upon startup
+Persistent=true
+# Introduce up to 10 minutes randomized delay to avoid thundering herd on remote storage
+RandomizedDelaySec=600
+
+[Install]
+WantedBy=timers.target
