@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { HeuristicRule, LayaDecisionMatrix } from '../../types';
 import { layaEngine } from '../../lib/layaEngine';
 import { 
@@ -9,24 +9,43 @@ import {
   AlertCircle 
 } from 'lucide-react';
 
+function isSafeClientRegex(pattern: string): boolean {
+  if (!pattern || pattern.length > 200) return false;
+  // Reject nested quantifiers e.g. (a+)+, (a*)*, (a+){2,}
+  if (/\([^)]*([*+]|\{\d+,?\d*\})\s*\)\s*([*+]|\{\d+,?\d*\})/.test(pattern)) return false;
+  // Reject consecutive quantifiers e.g. a++, a*+
+  if (/([*+?])\s*([*+?])/.test(pattern)) return false;
+  // Reject alternations inside repeated groups e.g. (a|a)+ or (foo|foobar)*
+  if (/\([^)]*\|[^)]*\)\s*([*+]|\{\d+,?\d*\})/.test(pattern)) return false;
+  return true;
+}
+
 interface HeuristicsSandboxPanelProps {
   heuristics: HeuristicRule[];
 }
 
 export const HeuristicsSandboxPanel: React.FC<HeuristicsSandboxPanelProps> = ({ heuristics }) => {
   const [testInput, setTestInput] = useState<string>('');
+  const [debouncedInput, setDebouncedInput] = useState<string>('');
   const [copiedTemplate, setCopiedTemplate] = useState<string | null>(null);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedInput(testInput.slice(0, 1000));
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [testInput]);
 
   // Evaluate Laya System-1 Decision Matrix in Sandbox
   const layaResult: LayaDecisionMatrix | null = React.useMemo(() => {
-    const trimmed = testInput.trim();
+    const trimmed = debouncedInput.trim();
     if (!trimmed) return null;
     return layaEngine.evaluateCalibratedLocal(trimmed);
-  }, [testInput]);
+  }, [debouncedInput]);
 
   // Evaluate matching rule in Sandbox with Laya intent boost
   const testMatchingRule: HeuristicRule | null = React.useMemo(() => {
-    const trimmed = testInput.trim();
+    const trimmed = debouncedInput.trim();
     if (!trimmed) return null;
 
     const activeRules = heuristics
@@ -43,6 +62,7 @@ export const HeuristicsSandboxPanel: React.FC<HeuristicsSandboxPanelProps> = ({ 
           return rule;
         }
         if (rule.isRegex) {
+          if (!isSafeClientRegex(rule.pattern)) continue;
           if (new RegExp(rule.pattern, 'i').test(trimmed)) {
             return rule;
           }
@@ -56,7 +76,7 @@ export const HeuristicsSandboxPanel: React.FC<HeuristicsSandboxPanelProps> = ({ 
       }
     }
     return null;
-  }, [testInput, heuristics, layaResult]);
+  }, [debouncedInput, heuristics, layaResult]);
 
   const handleCopySample = (text: string) => {
     navigator.clipboard.writeText(text);

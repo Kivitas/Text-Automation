@@ -90,9 +90,10 @@ export class WsTicketManager {
   /**
    * Consumes a ticket.
    * Single-use: Deletes the ticket immediately upon lookup.
-   * Returns true if valid and not expired, false otherwise.
+   * Verifies optional connectingIp against the issuing IP (normalizing IPv4-mapped IPv6).
+   * Returns true if valid, IP-matched, and not expired, false otherwise.
    */
-  public consumeTicket(ticket: string): boolean {
+  public consumeTicket(ticket: string, connectingIp?: string): boolean {
     if (!ticket || typeof ticket !== 'string') {
       return false;
     }
@@ -109,6 +110,13 @@ export class WsTicketManager {
     const now = this.clock();
     if (now > data.expiresAt) {
       return false;
+    }
+
+    if (data.ip && connectingIp) {
+      const normalizeIp = (ip: string) => ip.replace(/^::ffff:/, '').trim();
+      if (normalizeIp(data.ip) !== normalizeIp(connectingIp)) {
+        return false;
+      }
     }
 
     return true;

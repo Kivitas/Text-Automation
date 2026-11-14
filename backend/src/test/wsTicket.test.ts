@@ -340,12 +340,20 @@ test('Origin check: CSWSH protection against unauthorized origins', () => {
   });
   assert.equal(verifyWsAuth(allowedEnv), true);
 
-  // 3. Cloudflare Pages pattern allowed (*.pages.dev)
+  // 3. Cloudflare Pages pattern allowed only for configured project in production
+  process.env.CF_PAGES_PROJECT_NAME = 'vibe';
   const t3 = wsTicketManager.issueTicket('127.0.0.1').ticket;
   const allowedPages = createMockWsReq(`/ws?ticket=${t3}`, {
-    origin: 'https://vibe-preview-7a1.pages.dev',
+    origin: 'https://preview-7a1.vibe.pages.dev',
   });
   assert.equal(verifyWsAuth(allowedPages), true);
+
+  // 3b. Unrelated *.pages.dev subdomain rejected in production
+  const t3b = wsTicketManager.issueTicket('127.0.0.1').ticket;
+  const evilPages = createMockWsReq(`/ws?ticket=${t3b}`, {
+    origin: 'https://evil-attacker.pages.dev',
+  });
+  assert.equal(verifyWsAuth(evilPages), false);
 
   // 4. Unauthorized malicious origin rejected
   const t4 = wsTicketManager.issueTicket('127.0.0.1').ticket;
@@ -365,16 +373,27 @@ test('Origin check: CSWSH protection against unauthorized origins', () => {
 
   // Cleanup
   delete process.env.ALLOWED_ORIGINS;
+  delete process.env.CF_PAGES_PROJECT_NAME;
   process.env.NODE_ENV = 'test';
 });
 
 test('isAllowedOrigin correctly parses origins', () => {
+  process.env.NODE_ENV = 'test';
   assert.equal(isAllowedOrigin('http://localhost:5173'), true);
   assert.equal(isAllowedOrigin('http://127.0.0.1:3000'), true);
   assert.equal(isAllowedOrigin('https://sub.pages.dev'), true);
   assert.equal(isAllowedOrigin('https://malicious.com'), false);
   assert.equal(isAllowedOrigin(''), false);
   assert.equal(isAllowedOrigin(undefined), false);
+});
+
+test('Ticket IP binding: rejects ticket consumed from a different IP', () => {
+  const manager = new WsTicketManager();
+  const { ticket } = manager.issueTicket('192.168.1.50');
+  assert.equal(manager.consumeTicket(ticket, '10.0.0.99'), false);
+
+  const { ticket: ticket2 } = manager.issueTicket('192.168.1.50');
+  assert.equal(manager.consumeTicket(ticket2, '::ffff:192.168.1.50'), true);
 });
 
 test('POST /api/auth/ws-ticket route issues tickets behind auth', () => {

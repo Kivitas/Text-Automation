@@ -146,6 +146,7 @@ CREATE TABLE IF NOT EXISTS public.suggestions (
     options JSONB NOT NULL,
     chosen_option_index INTEGER,
     edited_final_text TEXT,
+    laya_analysis JSONB DEFAULT NULL,
     generated_by TEXT NOT NULL DEFAULT 'heuristics',
     created_at TIMESTAMPTZ DEFAULT now()
 );
@@ -239,6 +240,7 @@ CREATE TABLE IF NOT EXISTS public.system_settings (
     quiet_hours_end TEXT NOT NULL DEFAULT '08:30',
     min_delay_seconds INTEGER NOT NULL DEFAULT 120,
     max_delay_seconds INTEGER NOT NULL DEFAULT 480,
+    laya_endpoint_url TEXT DEFAULT '',
     updated_at TIMESTAMPTZ DEFAULT now()
 );
 
@@ -457,7 +459,7 @@ CREATE POLICY "service_role_manage_contact_reports" ON public.contact_reports
 -- System Settings Policies
 CREATE POLICY "owner_manage_system_settings" ON public.system_settings
     FOR ALL TO authenticated
-    USING (auth.uid() = owner_id)
+    USING (auth.uid() = owner_id OR owner_id IS NULL)
     WITH CHECK (auth.uid() = owner_id);
 
 CREATE POLICY "service_role_manage_system_settings" ON public.system_settings

@@ -32,6 +32,9 @@ dotenv.config();
 assertAuthConfig();
 
 const app = express();
+if (process.env.NODE_ENV === 'production' || process.env.TRUST_PROXY === 'true') {
+  app.set('trust proxy', 1);
+}
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3001;
 const HOST = process.env.HOST || '127.0.0.1';
 
@@ -86,9 +89,18 @@ app.use(
       // Allow non-browser requests (e.g. mobile, curl, server-to-server)
       if (!origin) return callback(null, true);
       if (allowedOrigins.includes(origin)) return callback(null, true);
-      // Allow Cloudflare Pages deployments (*.pages.dev)
-      if (/^https:\/\/[a-zA-Z0-9-]+\.pages\.dev$/.test(origin)) {
-        return callback(null, true);
+      // Allow Cloudflare Pages deployments strictly for the configured project (or dev/test if unset)
+      const cfProject = process.env.CF_PAGES_PROJECT_NAME?.trim();
+      if (cfProject) {
+        const escaped = cfProject.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const projectRegex = new RegExp(`^https:\\/\\/([a-zA-Z0-9-]+\\.)?${escaped}\\.pages\\.dev$`);
+        if (projectRegex.test(origin)) {
+          return callback(null, true);
+        }
+      } else if (process.env.NODE_ENV !== 'production') {
+        if (/^https:\/\/[a-zA-Z0-9-]+\.pages\.dev$/.test(origin)) {
+          return callback(null, true);
+        }
       }
       callback(new Error(`Origin ${origin} not allowed by CORS`));
     },

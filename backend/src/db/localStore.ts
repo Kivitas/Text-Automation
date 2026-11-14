@@ -694,7 +694,14 @@ export class LocalStore implements IDataStore {
           auditLogs: parsed.auditLogs || [],
         };
       } catch (err) {
-        console.warn('[LocalStore] Error reading file, initializing fresh store:', err);
+        const message = err instanceof Error ? err.message : String(err);
+        console.error(
+          `[LocalStore] CRITICAL: Failed to read or decrypt existing database at ${this.dataFilePath}. Refusing to overwrite with seed data.`,
+          message
+        );
+        throw new Error(
+          `[LocalStore] Failed to load existing database file (${this.dataFilePath}): ${message}`
+        );
       }
     }
 

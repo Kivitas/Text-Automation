@@ -86,9 +86,18 @@ export function isAllowedOrigin(origin?: string): boolean {
     return true;
   }
 
-  // Allow Cloudflare Pages deployments (*.pages.dev)
-  if (/^https:\/\/[a-zA-Z0-9-]+\.pages\.dev$/.test(normalized)) {
-    return true;
+  // Allow Cloudflare Pages deployments strictly for the configured project (or dev/test if unset)
+  const cfProject = process.env.CF_PAGES_PROJECT_NAME?.trim();
+  if (cfProject) {
+    const escaped = cfProject.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const projectRegex = new RegExp(`^https:\\/\\/([a-zA-Z0-9-]+\\.)?${escaped}\\.pages\\.dev$`);
+    if (projectRegex.test(normalized)) {
+      return true;
+    }
+  } else if (process.env.NODE_ENV !== 'production') {
+    if (/^https:\/\/[a-zA-Z0-9-]+\.pages\.dev$/.test(normalized)) {
+      return true;
+    }
   }
 
   return false;
@@ -195,11 +204,14 @@ export function verifyWsAuth(req: IncomingMessage): boolean {
 
   // 4. Validate and consume ephemeral single-use ticket (?ticket=<ticket>)
   if (ticketParam) {
-    const isValid = wsTicketManager.consumeTicket(ticketParam.trim());
+    const forwardedFor = req.headers['x-forwarded-for'];
+    const forwardedIp = typeof forwardedFor === 'string' ? forwardedFor.split(',')[0].trim() : undefined;
+    const clientIp = forwardedIp || req.socket?.remoteAddress;
+    const isValid = wsTicketManager.consumeTicket(ticketParam.trim(), clientIp);
     if (isValid) {
       return true;
     }
-    logger.warn('[WS Auth] Rejected WebSocket connection: Invalid or expired ticket');
+    logger.warn('[WS Auth] Rejected WebSocket connection: Invalid, IP-mismatched, or expired ticket');
     return false;
   }
 

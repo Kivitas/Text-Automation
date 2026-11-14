@@ -8,9 +8,12 @@ export class MemoryExtractor {
     const text = message.text.toLowerCase();
     const results: Array<Omit<MemoryFact, 'id' | 'detectedAt'>> = [];
 
-    // 1. Pets detection
-    const petMatch = text.match(/(my dog|my cat|my puppy|my kitten|golden retriever|labrador|poodle|frenchie|corgi|cat named|dog named) ([a-zA-Z]+)/i);
-    if (petMatch) {
+    // 1. Pets detection (guard against bereavement/crisis contexts)
+    const isBereavementOrCrisis = /\b(died|passed away|put down|euthanized|dead|funeral|surgery|vet emergency)\b/i.test(text);
+    const petMatch = !isBereavementOrCrisis
+      ? text.match(/(my dog|my cat|my puppy|my kitten|golden retriever|labrador|poodle|frenchie|corgi|cat named|dog named) ([a-zA-Z]+)/i)
+      : null;
+    if (petMatch && !/\b(died|passed|dead|sick)\b/i.test(petMatch[2])) {
       results.push({
         contactId: message.contactId,
         category: 'pet',

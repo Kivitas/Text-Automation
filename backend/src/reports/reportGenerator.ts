@@ -20,9 +20,20 @@ export class ReportGenerator {
       return t >= new Date(startDate).getTime() && t <= now.getTime();
     });
 
-    const metrics = conversationAnalytics.calculateMetrics(
-      periodMessages.length > 0 ? periodMessages : messages
-    );
+    const metrics = conversationAnalytics.calculateMetrics(periodMessages);
+
+    if (periodMessages.length === 0) {
+      return {
+        contactId: contact.id,
+        period,
+        startDate,
+        endDate,
+        metrics,
+        aiNarrative: `No messages were exchanged with ${contact.name} during this ${period} period.`,
+        keyMilestones: ['No recorded activity in this period.'],
+        coachingTips: ['Send a light, playful opener or callback to restart conversational momentum.'],
+      };
+    }
 
     // AI Coaching Tips & Narrative
     const coachingTips: string[] = [];

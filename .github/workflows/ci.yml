@@ -112,6 +112,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Validate Docker Compose configuration
+        env:
+          VIBE_API_KEY: ci-validation-placeholder
+        run: docker compose -f deployment/docker-compose.yml config -q
+
       - name: Build Backend Docker Image
         run: docker build -f deployment/Dockerfile -t vibe-backend:ci .
 

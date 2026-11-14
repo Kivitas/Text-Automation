@@ -29,11 +29,22 @@ export const ActiveContactCard: React.FC<ActiveContactCardProps> = ({
 }) => {
   const [savedRecently, setSavedRecently] = useState(false);
   const [formData, setFormData] = useState<Contact>(contact);
+  const persistTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Sync if contact prop changes externally
+  // Sync only when switching contacts or when no local debounced edit is in flight
   React.useEffect(() => {
-    setFormData(contact);
+    if (!persistTimerRef.current) {
+      setFormData(contact);
+    }
   }, [contact]);
+
+  React.useEffect(() => {
+    return () => {
+      if (persistTimerRef.current) clearTimeout(persistTimerRef.current);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   const personality: ContactPersonalityConfig = formData.personality || {
     primaryPersonality: 'casual',
@@ -47,7 +58,17 @@ export const ActiveContactCard: React.FC<ActiveContactCardProps> = ({
 
   const triggerSaveToast = () => {
     setSavedRecently(true);
-    setTimeout(() => setSavedRecently(false), 2000);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setSavedRecently(false), 2000);
+  };
+
+  const scheduleDebouncedPersist = (updated: Contact) => {
+    if (persistTimerRef.current) clearTimeout(persistTimerRef.current);
+    persistTimerRef.current = setTimeout(() => {
+      persistTimerRef.current = null;
+      onUpdateContact(updated);
+      triggerSaveToast();
+    }, 350);
   };
 
   const handleUpdatePersonality = (updates: Partial<ContactPersonalityConfig>) => {
@@ -73,8 +94,7 @@ export const ActiveContactCard: React.FC<ActiveContactCardProps> = ({
       },
     };
     setFormData(updated);
-    onUpdateContact(updated);
-    triggerSaveToast();
+    scheduleDebouncedPersist(updated);
   };
 
   const handleToneSelect = (field: 'messageLength' | 'emojiUsage', value: string) => {

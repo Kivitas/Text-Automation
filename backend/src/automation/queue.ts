@@ -4,10 +4,18 @@ import { rateLimiter } from './rateLimiter';
 import { db } from '../db';
 import { logger } from '../utils/logger';
 
-type SendCallback = (queued: QueuedAutoReply) => Promise<boolean>;
+type SendCallback = (queued: QueuedAutoReply, signal?: AbortSignal) => Promise<boolean>;
+
+interface QueueEntry {
+  item: QueuedAutoReply;
+  timer: NodeJS.Timeout | null;
+  abortController: AbortController;
+}
+
+const MAX_STALE_REHYDRATE_AGE_MS = 30 * 60 * 1000; // 30 minutes
 
 export class AutomationQueueManager {
-  private queue: Map<string, { item: QueuedAutoReply; timer: NodeJS.Timeout | null }> = new Map();
+  private queue: Map<string, QueueEntry> = new Map();
   private sendHandler: SendCallback | null = null;
   private onQueueChangeCallback: (() => void) | null = null;
 
@@ -70,7 +78,7 @@ export class AutomationQueueManager {
             const existing = this.queue.get(item.id);
             if (existing?.timer) clearTimeout(existing.timer);
           }
-          this.queue.set(item.id, { item, timer: null });
+          this.queue.set(item.id, { item, timer: null, abortController: new AbortController() });
           count++;
           continue;
         }
@@ -83,7 +91,13 @@ export class AutomationQueueManager {
 
           let scheduledTime = item.scheduledTime ?? now;
           if (scheduledTime <= now) {
-            // Overdue item from downtime: stagger with random jitter spread (30-300s increments)
+            // Expire items that are excessively stale after prolonged downtime
+            if (now - scheduledTime > MAX_STALE_REHYDRATE_AGE_MS) {
+              item.status = 'cancelled';
+              logger.warn(`[Queue] Expired stale queue item ${item.id} (overdue by >30m).`);
+              continue;
+            }
+            // Overdue item from brief restart: stagger with random jitter spread (30-300s increments)
             overdueCount++;
             const jitterIncrement = Math.floor(Math.random() * (300 - 30 + 1)) + 30; // 30-300s
             accumulatedStaggerSec += jitterIncrement;
@@ -100,7 +114,7 @@ export class AutomationQueueManager {
             await this.executeItem(item.id);
           }, waitMs);
 
-          this.queue.set(item.id, { item, timer });
+          this.queue.set(item.id, { item, timer, abortController: new AbortController() });
           count++;
         }
       }
@@ -164,7 +178,7 @@ export class AutomationQueueManager {
       await this.executeItem(id);
     }, waitMs);
 
-    this.queue.set(id, { item, timer });
+    this.queue.set(id, { item, timer, abortController: new AbortController() });
     this.notifyChange();
     logger.info(`[Queue] Enqueued reply for contact ${contactId} in ${Math.round(waitMs / 1000)}s (ID: ${id})`);
     return item;
@@ -181,6 +195,7 @@ export class AutomationQueueManager {
       clearTimeout(entry.timer);
       entry.timer = null;
     }
+    entry.abortController.abort();
     entry.item.status = 'cancelled';
     this.queue.delete(id);
     this.notifyChange();
@@ -193,11 +208,12 @@ export class AutomationQueueManager {
    */
   public cancelAll(): number {
     let count = 0;
-    for (const [id, entry] of this.queue.entries()) {
+    for (const [, entry] of this.queue.entries()) {
       if (entry.timer) {
         clearTimeout(entry.timer);
         entry.timer = null;
       }
+      entry.abortController.abort();
       entry.item.status = 'cancelled';
       count++;
     }
@@ -239,19 +255,26 @@ export class AutomationQueueManager {
 
     try {
       if (this.sendHandler) {
-        const success = await this.sendHandler(entry.item);
-        entry.item.status = success ? 'completed' : 'paused';
+        const success = await this.sendHandler(entry.item, entry.abortController.signal);
+        if ((entry.item.status as string) !== 'cancelled' && !entry.abortController.signal.aborted) {
+          entry.item.status = success ? 'completed' : 'paused';
+        }
       } else {
         logger.warn('[Queue] No sendHandler registered, cannot dispatch message.');
-        entry.item.status = 'paused';
+        if ((entry.item.status as string) !== 'cancelled') {
+          entry.item.status = 'paused';
+        }
       }
     } catch (err) {
       logger.error(`[Queue] Error executing item ${id}:`, { error: err });
-      entry.item.status = 'paused';
+      if ((entry.item.status as string) !== 'cancelled') {
+        entry.item.status = 'paused';
+      }
     } finally {
-      if (entry.item.status === 'completed') {
+      const currentStatus = entry.item.status as string;
+      if (currentStatus === 'completed' || currentStatus === 'cancelled' || entry.abortController.signal.aborted) {
         this.queue.delete(id);
-      } else if (entry.item.status === 'paused') {
+      } else if (currentStatus === 'paused') {
         // Paused (failed) items should be kept in a visible 'paused' state in queue map until cancelled
         entry.timer = null;
       }

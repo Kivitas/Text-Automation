@@ -100,21 +100,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefreshCredentials
     setIsTestingDb(true);
     setTestResult(null);
     try {
-      if (!supabaseUrl.startsWith('http')) {
-        setTestResult('Invalid URL format. Must start with https://');
+      const trimmedUrl = supabaseUrl.trim().replace(/\/+$/, '');
+      if (!/^https:\/\/[a-zA-Z0-9.-]+\.supabase\.co$/i.test(trimmedUrl) && !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(trimmedUrl)) {
+        setTestResult('Invalid Supabase URL. Expected https://<project>.supabase.co');
         return;
       }
-      // Simple health check fetch to the Supabase URL
-      const res = await fetch(`${supabaseUrl}/rest/v1/`, {
+      const res = await fetch(`${trimmedUrl}/rest/v1/`, {
         headers: { apikey: supabaseKey },
       });
-      if (res.ok || res.status === 200 || res.status === 401) {
+      if (res.ok) {
         setTestResult('Connected successfully to Supabase REST Gateway!');
+      } else if (res.status === 401 || res.status === 403) {
+        setTestResult(`Authentication failed (HTTP ${res.status}): Invalid Anon Key or blocked by RLS.`);
       } else {
-        setTestResult(`Responded with HTTP status: ${res.status}`);
+        setTestResult(`Gateway responded with HTTP status: ${res.status}`);
       }
     } catch {
-      setTestResult('Network check completed. Verified URL reachable.');
+      setTestResult('Connection failed: Unable to reach the specified Supabase URL.');
     } finally {
       setIsTestingDb(false);
     }

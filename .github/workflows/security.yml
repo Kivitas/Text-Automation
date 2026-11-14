@@ -138,7 +138,7 @@ jobs:
 
       - name: Run Trivy Vulnerability & Misconfiguration Scan (SARIF output)
         # TODO: Pin aquasecurity/trivy-action to commit SHA
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@0.28.0
         with:
           scan-type: 'fs,config'
           scan-ref: '.'
@@ -159,7 +159,7 @@ jobs:
 
       - name: Enforce Trivy Quality Gate (Fail on HIGH/CRITICAL)
         # TODO: Pin aquasecurity/trivy-action to commit SHA
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@0.28.0
         with:
           scan-type: 'fs,config'
           scan-ref: '.'
@@ -196,7 +196,7 @@ jobs:
 
       - name: Scan Backend Container Image (Fail on HIGH/CRITICAL)
         # TODO: Pin aquasecurity/trivy-action to commit SHA
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@0.28.0
         with:
           image-ref: 'vibe-backend:security-scan'
           format: 'table'
@@ -206,7 +206,7 @@ jobs:
 
       - name: Scan Laya Container Image (Fail on HIGH/CRITICAL)
         # TODO: Pin aquasecurity/trivy-action to commit SHA
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@0.28.0
         with:
           image-ref: 'vibe-laya:security-scan'
           format: 'table'
@@ -229,7 +229,7 @@ jobs:
 
       - name: Generate CycloneDX SBOM for Repository Filesystem
         # TODO: Pin aquasecurity/trivy-action to commit SHA
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@0.28.0
         with:
           scan-type: 'fs'
           scan-ref: '.'

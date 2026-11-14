@@ -255,67 +255,48 @@ export class AIProvidersAdapter {
   }
 
   /**
-   * Safely unpacks JSON, stripping markdown code tags if present.
-   * Returns fallback: true if fallback options were used.
+   * Safely unpacks JSON, stripping markdown code fences or conversational preamble if present.
+   * Throws an explicit error if valid structured options cannot be extracted so the caller
+   * can safely fall back to the deterministic diversity engine.
    */
   private parseJsonOptions(raw: string): { options: SuggestionOption[]; fallback?: boolean } {
     let clean = raw.trim();
-    if (clean.startsWith('```json')) {
-      clean = clean.replace(/^```json\s*/, '').replace(/\s*```$/, '');
-    } else if (clean.startsWith('```')) {
-      clean = clean.replace(/^```\s*/, '').replace(/\s*```$/, '');
+    const fencedMatch = clean.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+    if (fencedMatch && fencedMatch[1]) {
+      clean = fencedMatch[1].trim();
     }
 
-    try {
-      const parsed = JSON.parse(clean);
-      if (Array.isArray(parsed.options) && parsed.options.length > 0) {
-        return {
-          options: parsed.options.map((opt: Record<string, unknown>, i: number) => ({
-            text: String(opt.text || '').trim(),
-            toneLabel:
-              typeof opt.toneLabel === 'string'
-                ? opt.toneLabel
-                : i === 0
-                  ? 'Playful & Teasing'
-                  : i === 1
-                    ? 'Smooth & Chill'
-                    : 'Deep & Connecting',
-            whyItWorks: String(opt.whyItWorks || 'Creates conversational hook and tension.'),
-            antiDryTactics: Array.isArray(opt.antiDryTactics)
-              ? (opt.antiDryTactics as string[])
-              : ['Hook & Ping-Pong structure'],
-          })),
-        };
-      }
-    } catch (e: unknown) {
-      const errMsg = e instanceof Error ? e.message : String(e);
-      console.warn('[AIProvidersAdapter] JSON parsing failed, attempting line extraction:', errMsg);
+    const jsonObjectMatch = clean.match(/\{[\s\S]*\}/);
+    const candidateJson = jsonObjectMatch ? jsonObjectMatch[0] : clean;
+
+    const parsed = JSON.parse(candidateJson);
+    if (!Array.isArray(parsed.options) || parsed.options.length === 0) {
+      throw new Error('LLM JSON response missing non-empty options array');
     }
 
-    // Fallback if model gave non-JSON text
-    return {
-      options: [
-        {
-          text: clean.split('\n')[0].replace(/^["']|["']$/g, ''),
-          toneLabel: 'Playful & Teasing',
-          whyItWorks: 'Instant playful tension break',
-          antiDryTactics: ['Spontaneous reaction'],
-        },
-        {
-          text: 'That’s hilarious, tell me you did not actually do that 😂',
-          toneLabel: 'Smooth & Chill',
-          whyItWorks: 'Playful challenge that triggers storytelling',
-          antiDryTactics: ['Low friction curiosity'],
-        },
-        {
-          text: 'Wait, I have a theory about why that happened...',
-          toneLabel: 'Deep & Connecting',
-          whyItWorks: 'Intriguing open loop that demands a reply',
-          antiDryTactics: ['Open loop tension'],
-        },
-      ],
-      fallback: true,
-    };
+    const validOptions = parsed.options
+      .map((opt: Record<string, unknown>, i: number) => ({
+        text: String(opt.text || '').trim(),
+        toneLabel:
+          typeof opt.toneLabel === 'string' && opt.toneLabel.trim()
+            ? opt.toneLabel.trim()
+            : i === 0
+              ? 'Playful & Teasing'
+              : i === 1
+                ? 'Smooth & Chill'
+                : 'Deep & Connecting',
+        whyItWorks: String(opt.whyItWorks || 'Creates conversational hook and tension.'),
+        antiDryTactics: Array.isArray(opt.antiDryTactics)
+          ? (opt.antiDryTactics as string[]).map(String)
+          : ['Hook & Ping-Pong structure'],
+      }))
+      .filter((opt: SuggestionOption) => opt.text.length > 0);
+
+    if (validOptions.length === 0) {
+      throw new Error('LLM JSON response contained only empty option texts');
+    }
+
+    return { options: validOptions };
   }
 }
 

@@ -364,7 +364,8 @@ export class PlatformAutomator extends EventEmitter {
         return true;
       }
 
-      // Check header and conversation elements
+      // Check header and conversation elements scoped strictly to the active thread panel
+      // (avoiding left-sidebar inbox lists like #side / #pane-side / nav / aside)
       const headerMatched = await page.evaluate(
         ({ target, noAt }: { target: string; noAt: string }) => {
           if (document.title) {
@@ -372,28 +373,27 @@ export class PlatformAutomator extends EventEmitter {
             if (dt.includes(target) || (noAt && dt.includes(noAt))) return true;
           }
 
-          const headerSelectors = [
-            'header',
+          const scopedHeaderSelectors = [
             '#main header',
             'div[data-testid="conversation-header"]',
             'div[data-testid="chat-title"]',
             'div[role="main"] header',
-            'div[role="heading"]',
-            'h1',
-            'h2',
-            'h3',
-            'h4',
-            '[role="banner"]',
-            '.chat-header',
-            'span[title]',
-            '[data-testid*="header"]',
-            'div[role="main"] h2',
+            'div[role="main"] [data-testid*="header"]',
+            'div[role="main"] [role="heading"]',
             'div[role="main"] h1',
+            'div[role="main"] h2',
+            'div[role="main"] > div > div > div:first-child',
+            'main header',
+            '.chat-header',
           ];
 
-          for (const sel of headerSelectors) {
+          for (const sel of scopedHeaderSelectors) {
             const elements = document.querySelectorAll(sel);
             for (const el of Array.from(elements)) {
+              // Explicitly skip any element nested inside a sidebar/navigation pane
+              if (el.closest('#side, #pane-side, nav, aside, [role="navigation"]')) {
+                continue;
+              }
               const text = (el.textContent || '').toLowerCase();
               const titleAttr = (el.getAttribute('title') || '').toLowerCase();
               if (text.includes(target) || (noAt && text.includes(noAt))) return true;

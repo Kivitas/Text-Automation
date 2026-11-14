@@ -74,9 +74,13 @@ export class LayaDecisionEngine {
         try {
           const controller = new AbortController();
           const timeout = setTimeout(() => controller.abort(), 900);
+          const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+          if (process.env.VIBE_API_KEY) {
+            headers['X-Vibe-Api-Key'] = process.env.VIBE_API_KEY;
+          }
           const res = await fetch(`${candidateUrl.replace(/\/+$/, '')}/predict`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers,
             body: JSON.stringify({
               incomingText,
               recentHistory,
@@ -557,7 +561,7 @@ export class LayaDecisionEngine {
     const historicalPart = 90 * 0.05;
 
     const weightedScore = parseFloat(
-      (intentPart + contextPart + relPart + emotionalPart + personalityPart + historicalPart).toFixed(2)
+      ((intentPart + contextPart + relPart + emotionalPart + personalityPart + historicalPart) / 100).toFixed(4)
     );
 
     const seriousness: 'low' | 'medium' | 'high' | 'critical' =
@@ -717,7 +721,7 @@ export class LayaDecisionEngine {
       },
       delivery: {
         requires_approval: requiresApproval,
-        confidence_threshold_met: weightedScore >= 65,
+        confidence_threshold_met: weightedScore >= 0.65,
         weighted_score: weightedScore,
       },
     };

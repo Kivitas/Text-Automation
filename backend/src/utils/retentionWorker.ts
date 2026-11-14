@@ -44,6 +44,13 @@ export async function runRetentionPurge(database: IDataStore): Promise<Retention
 export function startRetentionWorker(database: IDataStore): NodeJS.Timeout {
   stopRetentionWorker();
 
+  // Execute an initial retention pass on startup so daily-restarted containers stay compliant
+  runRetentionPurge(database).catch((err) => {
+    logger.error('[RetentionWorker] Error during startup retention purge', {
+      error: (err as Error).message,
+    });
+  });
+
   const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
 
   const timer = setInterval(() => {
