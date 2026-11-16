@@ -158,16 +158,13 @@ if [ -f .env ] && [ "$DRY_RUN" = false ]; then
   chmod 600 .env
 fi
 
-# Create persistent storage directories with restricted permissions
-if [ "$DRY_RUN" = false ]; then
-  mkdir -p browser-profile data
-  chmod 700 browser-profile data
-fi
+# NOTE: Persistent data lives in Docker named volumes (vibe_data, vibe_browser_profile).
+# They inherit vibeuser ownership from the image on first creation, so no host dirs are needed.
 
 log_info ">>> [5/7] Building and launching containers via Docker Compose..."
 if [ "$DRY_RUN" = false ]; then
-  docker compose -f deployment/docker-compose.yml build
-  docker compose -f deployment/docker-compose.yml up -d
+  (cd deployment && docker compose --env-file ../.env -f docker-compose.yml build)
+  (cd deployment && docker compose --env-file ../.env -f docker-compose.yml up -d)
 else
   log_info "[DRY-RUN] Would build and start services with docker compose"
 fi
@@ -185,9 +182,9 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-WorkingDirectory=/home/ubuntu/vibe
-ExecStart=/usr/bin/docker compose -f deployment/docker-compose.yml up -d
-ExecStop=/usr/bin/docker compose -f deployment/docker-compose.yml down
+WorkingDirectory=/home/ubuntu/vibe/deployment
+ExecStart=/usr/bin/docker compose --env-file ../.env -f docker-compose.yml up -d
+ExecStop=/usr/bin/docker compose --env-file ../.env -f docker-compose.yml down
 TimeoutStartSec=0
 
 [Install]
@@ -195,7 +192,7 @@ WantedBy=multi-user.target
 EOF
 
   # Update WorkingDirectory to actual APP_DIR
-  sed -i "s|WorkingDirectory=.*|WorkingDirectory=${APP_DIR}|g" "${SERVICE_FILE}"
+  sed -i "s|WorkingDirectory=.*|WorkingDirectory=${APP_DIR}/deployment|g" "${SERVICE_FILE}"
   systemctl daemon-reload
   systemctl enable vibe-copilot.service
 else
@@ -235,10 +232,10 @@ echo "       sudo ./deployment/tailscale/install-host.sh"
 echo "       Access via: https://vibe-copilot.<your-tailnet>.ts.net"
 echo ""
 echo "    2. Cloudflare Named Tunnel (Zero Trust):"
-echo "       CLOUDFLARE_TUNNEL_TOKEN=<token> docker compose -f deployment/docker-compose.yml --profile tunnel up -d"
+echo "       cd deployment && CLOUDFLARE_TUNNEL_TOKEN=<token> docker compose --env-file ../.env --profile tunnel up -d"
 echo ""
 echo "  Service Management:"
-echo "    - View logs:   sudo docker compose -f deployment/docker-compose.yml logs -f"
+echo "    - View logs:   cd deployment && sudo docker compose --env-file ../.env logs -f"
 echo "    - Restart:     sudo systemctl restart vibe-copilot.service"
 echo "    - Backups:     sudo ./deployment/backup.sh"
 echo "=========================================================================="

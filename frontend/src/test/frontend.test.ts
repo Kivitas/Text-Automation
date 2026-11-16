@@ -15,7 +15,13 @@ import {
   localStore, 
   apiSaveSettings, 
   apiDeleteHeuristic, 
-  apiDeleteMemoryFact 
+  apiDeleteMemoryFact,
+  apiSendMessage,
+  apiGenerateReport,
+  apiFetchContacts,
+  apiSaveContact,
+  subscribeSyncIssues,
+  type SyncIssue
 } from '../lib/supabase';
 
 describe('Frontend Architecture, Laya Engine & Personality System Test Suite', () => {
@@ -488,6 +494,96 @@ describe('Backend Security, Storage Migration, and Masked Key Handling', () => {
         /Failed to delete memory fact on backend/
       );
     } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test('14. Failed sends are reported as failed (never fake "sent") and surface a sync issue', async () => {
+    mockLocalStorage.clear();
+    const originalFetch = globalThis.fetch;
+    const issues: SyncIssue[] = [];
+    const unsubscribe = subscribeSyncIssues((i) => issues.push(i));
+    globalThis.fetch = (async () => {
+      throw new TypeError('network down');
+    }) as typeof globalThis.fetch;
+    try {
+      const msg = await apiSendMessage('contact-14', 'hello there', 'instagram');
+      assert.equal(msg.status, 'failed');
+      assert.ok(issues.some((i) => /NOT sent/.test(i.message) && i.severity === 'error'));
+    } finally {
+      unsubscribe();
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test('15. Backend 502 on send keeps failed status from the response body', async () => {
+    mockLocalStorage.clear();
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({ success: false, error: 'Failed to deliver', data: { id: 'srv-1', status: 'failed' } }),
+        { status: 502, statusText: 'Bad Gateway', headers: { 'Content-Type': 'application/json' } }
+      )) as typeof globalThis.fetch;
+    try {
+      const msg = await apiSendMessage('contact-15', 'hi', 'whatsapp');
+      assert.equal(msg.status, 'failed');
+      assert.equal(msg.id, 'srv-1');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test('16. Report generation throws on backend failure instead of fabricating metrics', async () => {
+    mockLocalStorage.clear();
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      throw new TypeError('offline');
+    }) as typeof globalThis.fetch;
+    try {
+      await assert.rejects(() => apiGenerateReport('c-16', 'weekly'), /Failed to generate report on the backend/);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test('17. Contacts come from the backend when reachable (empty list is not replaced by mock data)', async () => {
+    mockLocalStorage.clear();
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ success: true, data: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })) as typeof globalThis.fetch;
+    try {
+      const contacts = await apiFetchContacts();
+      assert.deepEqual(contacts, []);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test('18. 401 from backend is reported as an authentication problem', async () => {
+    mockLocalStorage.clear();
+    const originalFetch = globalThis.fetch;
+    const issues: SyncIssue[] = [];
+    const unsubscribe = subscribeSyncIssues((i) => issues.push(i));
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ success: false, error: 'Unauthorized' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      })) as typeof globalThis.fetch;
+    try {
+      const contact = {
+        id: 'c-18', name: 'Zed', platform: 'instagram', currentRelationship: 'talking_stage',
+        desiredRelationship: 'dating', notes: '', createdAt: '', updatedAt: '',
+        tone: { flirtiness: 50, friendliness: 50, humor: 50, formality: 50, messageLength: 'short', emojiUsage: 'moderate' },
+        isAutoReplyEnabled: false, automationMode: 'manual_review', autoReplyTimerSec: 240,
+      } as Contact;
+      const saved = await apiSaveContact(contact);
+      assert.equal(saved.id, 'c-18');
+      assert.ok(issues.some((i) => /authentication failed/.test(i.message)));
+    } finally {
+      unsubscribe();
       globalThis.fetch = originalFetch;
     }
   });

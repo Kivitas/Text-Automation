@@ -356,182 +356,139 @@ class DataStore {
 
 export const localStore = new DataStore();
 
-// Typed row schemas for Supabase PostgreSQL tables
-interface SupabaseContactRow {
+// --- Sync status: surfaced in the UI instead of silently masking failures ---
+export interface SyncIssue {
   id: string;
-  name: string;
-  handle?: string;
-  avatar_url?: string;
-  platform: Contact['platform'];
-  current_relationship: Contact['currentRelationship'];
-  desired_relationship: Contact['desiredRelationship'];
-  tone?: Contact['tone'];
-  notes?: string;
-  automation_mode: Contact['automationMode'];
-  auto_reply_timer_sec: number;
-  is_auto_reply_enabled: boolean;
-  last_interaction_at?: string;
-  created_at: string;
-  updated_at: string;
+  message: string;
+  severity: 'warning' | 'error';
+  at: string;
 }
 
-interface SupabaseMessageRow {
-  id: string;
-  contact_id: string;
-  platform: Contact['platform'];
-  sender: 'them' | 'me';
-  text: string;
-  timestamp: string;
-  status: Message['status'];
+type SyncListener = (issue: SyncIssue) => void;
+const syncListeners = new Set<SyncListener>();
+const recentIssues = new Map<string, number>();
+
+export function subscribeSyncIssues(listener: SyncListener): () => void {
+  syncListeners.add(listener);
+  return () => {
+    syncListeners.delete(listener);
+  };
 }
 
-// --- Universal API Methods (Supabase First, Local Fallback) ---
+export function reportSyncIssue(message: string, severity: 'warning' | 'error' = 'warning'): void {
+  const now = Date.now();
+  const last = recentIssues.get(message);
+  if (last && now - last < 30_000) return; // de-duplicate bursts
+  recentIssues.set(message, now);
+  const issue: SyncIssue = {
+    id: `sync-${now}-${Math.random().toString(36).slice(2, 8)}`,
+    message,
+    severity,
+    at: new Date(now).toISOString(),
+  };
+  console.warn(`[Sync] ${message}`);
+  syncListeners.forEach((l) => l(issue));
+}
+
+type BackendResult<T> =
+  | { ok: true; status: number; data: T }
+  | { ok: false; status?: number; error: string; body?: unknown };
+
+/**
+ * Backend-for-Frontend request helper. All data operations go through the VPS backend,
+ * which talks to Supabase with the service role. The browser never queries Supabase tables directly.
+ */
+async function backendRequest<T>(path: string, init: RequestInit = {}): Promise<BackendResult<T>> {
+  try {
+    const res = await fetch(`${getVpsEndpoint()}${path}`, {
+      ...init,
+      headers: getAuthHeaders((init.headers as Record<string, string> | undefined) || {}),
+    });
+    const body = (await res.json().catch(() => null)) as { success?: boolean; data?: T; error?: string } | null;
+    if (res.ok && body && body.success !== false) {
+      return { ok: true, status: res.status, data: body.data as T };
+    }
+    const reason =
+      res.status === 401 || res.status === 403
+        ? `authentication failed (HTTP ${res.status}); check the Backend API key in Settings`
+        : body?.error || res.statusText || `HTTP ${res.status}`;
+    return { ok: false, status: res.status, error: reason, body };
+  } catch (err) {
+    return {
+      ok: false,
+      error: `backend unreachable (${err instanceof Error ? err.message : String(err)})`,
+    };
+  }
+}
+
+// --- Universal API Methods (Backend First, explicit offline fallback) ---
+
+async function loadMockContactsOnce(): Promise<Contact[]> {
+  if (!localStore.hasContacts()) {
+    const { INITIAL_CONTACTS } = await getMockData();
+    localStore.saveContacts(INITIAL_CONTACTS);
+    return INITIAL_CONTACTS;
+  }
+  return localStore.getContacts();
+}
 
 export async function apiFetchContacts(): Promise<Contact[]> {
-  const client = getSupabaseClient();
-  if (!client) {
-    if (!localStore.hasContacts()) {
-      const { INITIAL_CONTACTS } = await getMockData();
-      localStore.saveContacts(INITIAL_CONTACTS);
-      return INITIAL_CONTACTS;
-    }
-    return localStore.getContacts();
+  const r = await backendRequest<Contact[]>('/api/contacts');
+  if (r.ok) {
+    const contacts = Array.isArray(r.data) ? r.data : [];
+    localStore.saveContacts(contacts);
+    return contacts;
   }
-
-  try {
-    const { data, error } = await client
-      .from('contacts')
-      .select('*')
-      .order('updated_at', { ascending: false });
-
-    if (error || !data || data.length === 0) {
-      if (!localStore.hasContacts()) {
-        const { INITIAL_CONTACTS } = await getMockData();
-        localStore.saveContacts(INITIAL_CONTACTS);
-        return INITIAL_CONTACTS;
-      }
-      return localStore.getContacts();
-    }
-
-    return (data as unknown as SupabaseContactRow[]).map((c: SupabaseContactRow) => ({
-      id: c.id,
-      name: c.name,
-      handle: c.handle,
-      avatarUrl: c.avatar_url,
-      platform: c.platform,
-      currentRelationship: c.current_relationship,
-      desiredRelationship: c.desired_relationship,
-      tone: c.tone || {
-        flirtiness: 75,
-        friendliness: 80,
-        humor: 85,
-        formality: 15,
-        messageLength: 'short',
-        emojiUsage: 'moderate',
-      },
-      notes: c.notes || '',
-      automationMode: c.automation_mode,
-      autoReplyTimerSec: c.auto_reply_timer_sec,
-      isAutoReplyEnabled: c.is_auto_reply_enabled,
-      lastInteractionAt: c.last_interaction_at,
-      createdAt: c.created_at,
-      updatedAt: c.updated_at,
-    }));
-  } catch {
-    if (!localStore.hasContacts()) {
-      const { INITIAL_CONTACTS } = await getMockData();
-      localStore.saveContacts(INITIAL_CONTACTS);
-      return INITIAL_CONTACTS;
-    }
-    return localStore.getContacts();
-  }
+  reportSyncIssue(`Could not load contacts from the backend: ${r.error}. Showing offline demo/cached data.`, 'error');
+  return loadMockContactsOnce();
 }
 
 export async function apiSaveContact(contact: Contact): Promise<Contact> {
-  // Always update local store
   const current = localStore.getContacts();
-  const index = current.findIndex(c => c.id === contact.id);
-  let updatedList: Contact[];
+  const index = current.findIndex((c) => c.id === contact.id);
+  const writeLocal = (list: Contact[]) => localStore.saveContacts(list);
   if (index >= 0) {
-    updatedList = [...current];
-    updatedList[index] = contact;
+    const next = [...current];
+    next[index] = contact;
+    writeLocal(next);
   } else {
-    updatedList = [contact, ...current];
-  }
-  localStore.saveContacts(updatedList);
-
-  const client = getSupabaseClient();
-  if (client) {
-    try {
-      await client.from('contacts').upsert({
-        id: contact.id,
-        name: contact.name,
-        handle: contact.handle,
-        avatar_url: contact.avatarUrl,
-        platform: contact.platform,
-        current_relationship: contact.currentRelationship,
-        desired_relationship: contact.desiredRelationship,
-        tone: contact.tone,
-        notes: contact.notes,
-        automation_mode: contact.automationMode,
-        auto_reply_timer_sec: contact.autoReplyTimerSec,
-        is_auto_reply_enabled: contact.isAutoReplyEnabled,
-        last_interaction_at: contact.lastInteractionAt,
-        updated_at: new Date().toISOString(),
-      });
-    } catch (e) {
-      console.warn('Supabase upsert contact failed, saved locally:', e);
-    }
+    writeLocal([contact, ...current]);
   }
 
+  const payload = JSON.stringify(contact);
+  let r = await backendRequest<Contact>(`/api/contacts/${encodeURIComponent(contact.id)}`, {
+    method: 'PUT',
+    body: payload,
+  });
+  if (!r.ok && r.status === 404) {
+    r = await backendRequest<Contact>('/api/contacts', { method: 'POST', body: payload });
+  }
+
+  if (r.ok && r.data) {
+    const saved = r.data;
+    const latest = localStore.getContacts();
+    const replaced = latest.some((c) => c.id === contact.id)
+      ? latest.map((c) => (c.id === contact.id ? saved : c))
+      : [saved, ...latest];
+    writeLocal(replaced);
+    return saved;
+  }
+
+  reportSyncIssue(`Contact "${contact.name}" was saved on this device only: ${r.ok ? 'empty response' : r.error}`, 'error');
   return contact;
 }
 
 export async function apiFetchMessages(contactId: string): Promise<Message[]> {
-  const client = getSupabaseClient();
-  if (!client) {
-    if (!localStore.hasMessages(contactId)) {
-      const { INITIAL_MESSAGES } = await getMockData();
-      const msgs = INITIAL_MESSAGES[contactId] || [];
-      if (msgs.length > 0) {
-        msgs.forEach(m => localStore.addMessage(contactId, m));
-      }
-      return msgs;
-    }
-    return localStore.getMessages(contactId);
+  const r = await backendRequest<Message[]>(`/api/messages/${encodeURIComponent(contactId)}`);
+  if (r.ok) {
+    return Array.isArray(r.data) ? r.data : [];
   }
-
-  try {
-    const { data, error } = await client
-      .from('messages')
-      .select('*')
-      .eq('contact_id', contactId)
-      .order('timestamp', { ascending: true });
-
-    if (error || !data || data.length === 0) {
-      if (!localStore.hasMessages(contactId)) {
-        const { INITIAL_MESSAGES } = await getMockData();
-        return INITIAL_MESSAGES[contactId] || [];
-      }
-      return localStore.getMessages(contactId);
-    }
-
-    return (data as unknown as SupabaseMessageRow[]).map((m: SupabaseMessageRow) => ({
-      id: m.id,
-      contactId: m.contact_id,
-      platform: m.platform,
-      sender: m.sender,
-      text: m.text,
-      timestamp: m.timestamp,
-      status: m.status,
-    }));
-  } catch {
-    if (!localStore.hasMessages(contactId)) {
-      const { INITIAL_MESSAGES } = await getMockData();
-      return INITIAL_MESSAGES[contactId] || [];
-    }
-    return localStore.getMessages(contactId);
+  reportSyncIssue(`Could not load messages from the backend: ${r.error}. Showing offline data.`, 'error');
+  if (!localStore.hasMessages(contactId)) {
+    const { INITIAL_MESSAGES } = await getMockData();
+    return INITIAL_MESSAGES[contactId] || [];
   }
+  return localStore.getMessages(contactId);
 }
 
 export function getVpsEndpoint(): string {
@@ -541,60 +498,40 @@ export function getVpsEndpoint(): string {
 }
 
 export async function apiSendMessage(contactId: string, text: string, platform: Contact['platform']): Promise<Message> {
-  const newMessage: Message = {
+  const base: Message = {
     id: 'm-' + Date.now(),
     contactId,
     platform,
     sender: 'me',
     text,
     timestamp: new Date().toISOString(),
-    status: 'sent',
+    status: 'pending_approval',
   };
 
-  localStore.addMessage(contactId, newMessage);
+  const r = await backendRequest<Message>('/api/messages/send', {
+    method: 'POST',
+    body: JSON.stringify({ contactId, text, platform }),
+  });
 
-  // 1. Try dispatching via Oracle ARM VPS Backend Chromium Bridge
-  const vpsUrl = getVpsEndpoint();
-  try {
-    const res = await fetch(`${vpsUrl}/api/messages/send`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify({ contactId, text, platform }),
-    });
-    if (!res.ok) {
-      const errBody = await res.text().catch(() => '');
-      console.warn(`Failed to send message via VPS (${res.status}): ${errBody || res.statusText}`);
-    }
-  } catch (err) {
-    console.warn('VPS dispatch offline or failed:', err);
+  let finalMessage: Message;
+  if (r.ok) {
+    finalMessage = { ...base, ...(r.data || {}), status: 'sent' };
+  } else {
+    // Never claim success: the message was not delivered.
+    const failedBody = r.body as { data?: Partial<Message> } | null | undefined;
+    finalMessage = { ...base, ...(failedBody?.data || {}), status: 'failed' };
+    reportSyncIssue(`Message was NOT sent to ${platform}: ${r.error}`, 'error');
   }
 
-  // 2. Sync to Supabase if configured
-  const client = getSupabaseClient();
-  if (client) {
-    try {
-      await client.from('messages').insert({
-        id: newMessage.id,
-        contact_id: contactId,
-        platform,
-        sender: 'me',
-        text,
-        timestamp: newMessage.timestamp,
-        status: 'sent',
-      });
-    } catch (e) {
-      console.warn('Supabase insert message failed, stored locally:', e);
-    }
-  }
-
-  return newMessage;
+  localStore.addMessage(contactId, finalMessage);
+  return finalMessage;
 }
 
 export async function apiReceiveIncomingMessage(
   contact: Contact,
   text: string
 ): Promise<{ message: Message; suggestion: Suggestion }> {
-  const newMessage: Message = {
+  const localMessage: Message = {
     id: 'm-' + Date.now(),
     contactId: contact.id,
     platform: contact.platform,
@@ -604,47 +541,25 @@ export async function apiReceiveIncomingMessage(
     status: 'received',
   };
 
-  localStore.addMessage(contact.id, newMessage);
+  const r = await backendRequest<{ message?: Message; suggestion?: Suggestion }>('/api/messages/incoming', {
+    method: 'POST',
+    body: JSON.stringify({ contactId: contact.id, text, platform: contact.platform }),
+  });
 
-  // 1. Try posting to Oracle VPS Backend incoming webhook
-  const vpsUrl = getVpsEndpoint();
-  try {
-    const res = await fetch(`${vpsUrl}/api/messages/incoming`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify({ contactId: contact.id, text, platform: contact.platform }),
-    });
-    if (res.ok) {
-      const json = await res.json();
-      if (json.success && json.data?.suggestion) {
-        localStore.saveSuggestion(contact.id, json.data.suggestion);
-        return { message: newMessage, suggestion: json.data.suggestion };
-      }
-    }
-  } catch {
-    // VPS offline - fallback to local/Supabase
+  if (r.ok && r.data?.suggestion) {
+    const message = r.data.message || localMessage;
+    localStore.addMessage(contact.id, message);
+    localStore.saveSuggestion(contact.id, r.data.suggestion);
+    return { message, suggestion: r.data.suggestion };
   }
 
-  // 2. Sync to Supabase if configured
-  const client = getSupabaseClient();
-  if (client) {
-    try {
-      await client.from('messages').insert({
-        id: newMessage.id,
-        contact_id: contact.id,
-        platform: contact.platform,
-        sender: 'them',
-        text,
-        timestamp: newMessage.timestamp,
-        status: 'received',
-      });
-    } catch {
-      // Ignore
-    }
+  if (!r.ok) {
+    reportSyncIssue(`Incoming message was not synced to the backend: ${r.error}. Suggestions were generated locally.`, 'warning');
   }
 
+  localStore.addMessage(contact.id, localMessage);
   const suggestion = await apiGenerateCopilotSuggestions(contact, text);
-  return { message: newMessage, suggestion };
+  return { message: localMessage, suggestion };
 }
 
 export async function apiGenerateCopilotSuggestions(
@@ -955,68 +870,18 @@ export async function apiDeleteMemoryFact(contactId: string, factId: string): Pr
   }
 }
 
-// --- Reports API ---
 export async function apiGenerateReport(
   contactId: string,
   period: 'daily' | 'weekly' | 'monthly' | 'yearly'
 ): Promise<ContactReport> {
-  const vpsUrl = getVpsEndpoint();
-
-  // Try VPS Backend generation
-  try {
-    const res = await fetch(`${vpsUrl}/api/reports/generate`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify({ contactId, period }),
-    });
-    if (res.ok) {
-      const json = await res.json();
-      if (json.success && json.data) {
-        localStore.saveReport(contactId, period, json.data);
-        return json.data;
-      }
-    }
-  } catch {
-    // VPS offline - fallback to dynamic calculation below
+  const r = await backendRequest<ContactReport>('/api/reports/generate', {
+    method: 'POST',
+    body: JSON.stringify({ contactId, period }),
+  });
+  if (!r.ok) {
+    // Never fabricate telemetry: surface the failure to the caller instead.
+    throw new Error(`Failed to generate report on the backend: ${r.error}`);
   }
-
-  // Dynamic local report calculation fallback
-  const messages = localStore.getMessages(contactId);
-  const totalIn = messages.filter(m => m.sender === 'them').length;
-  const totalOut = messages.filter(m => m.sender === 'me').length;
-  const total = totalIn + totalOut;
-
-  const baseChemistry = 85 + Math.floor(Math.random() * 12);
-  const initRate = total > 0 ? Math.round((totalIn / total) * 100) : 55;
-
-  const freshReport: ContactReport = {
-    id: 'rep-' + Date.now(),
-    contactId,
-    period,
-    startDate: new Date(Date.now() - 1000 * 60 * 60 * 24 * (period === 'daily' ? 1 : period === 'weekly' ? 7 : 30)).toISOString(),
-    endDate: new Date().toISOString(),
-    metrics: {
-      totalMessagesIn: totalIn || 28,
-      totalMessagesOut: totalOut || 25,
-      responseLatencyAvgMinutes: +(3.2 + Math.random() * 2).toFixed(1),
-      initiatorRatioPercentage: Math.max(30, Math.min(75, initRate)),
-      drynessAlertCount: Math.floor(Math.random() * 3),
-      chemistryScore: Math.min(99, baseChemistry),
-      dominantTopics: ['Weekend Plans', 'Creative Projects', 'Inside Jokes', 'Food & Coffee'],
-    },
-    aiNarrative: `Fresh ${period} telemetry computed at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. Conversation momentum is robust with an optimal ping-pong cadence and zero unresolved conversational stalls.`,
-    keyMilestones: [
-      'Healthy banter rhythm sustained across recent exchanges',
-      'Consistent reciprocity with balanced initiation ratio',
-      'Zero interview trap stalls detected'
-    ],
-    coachingTips: [
-      'Maintain concise messages during work hours to let natural anticipation build.',
-      'Transition upcoming banter loops into concrete real-world hangout plans.'
-    ],
-    createdAt: new Date().toISOString(),
-  };
-
-  localStore.saveReport(contactId, period, freshReport);
-  return freshReport;
+  localStore.saveReport(contactId, period, r.data);
+  return r.data;
 }

@@ -52,6 +52,9 @@ services:
       - BROWSER_PROFILE_DIR=/app/browser-profile
       - VIBE_DATA_DIR=/app/data
       - HEADLESS=true
+      # Set CHROMIUM_NO_SANDBOX=false once the seccomp profile is validated on the target host
+      # (Chromium sandbox needs user namespaces). Defaults to true so the container can launch.
+      - CHROMIUM_NO_SANDBOX=${CHROMIUM_NO_SANDBOX:-true}
       - AUTO_START_BROWSER=false
       # Supabase & BYOK Keys passed from host .env
       - SUPABASE_URL=${SUPABASE_URL:-}

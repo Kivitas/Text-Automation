@@ -8,10 +8,10 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-WorkingDirectory=/home/ubuntu/vibe
-ExecStart=/usr/bin/docker compose -f deployment/docker-compose.yml up -d --remove-orphans
-ExecStop=/usr/bin/docker compose -f deployment/docker-compose.yml down
-ExecReload=/usr/bin/docker compose -f deployment/docker-compose.yml restart
+WorkingDirectory=/home/ubuntu/vibe/deployment
+ExecStart=/usr/bin/docker compose --env-file ../.env -f docker-compose.yml up -d --remove-orphans
+ExecStop=/usr/bin/docker compose --env-file ../.env -f docker-compose.yml down
+ExecReload=/usr/bin/docker compose --env-file ../.env -f docker-compose.yml restart
 TimeoutStartSec=0
 TimeoutStopSec=60
 

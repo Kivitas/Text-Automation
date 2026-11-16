@@ -14,7 +14,7 @@ import {
   RefreshCw,
   Check
 } from 'lucide-react';
-import { localStore, apiGenerateReport } from '../lib/supabase';
+import { localStore, apiGenerateReport, reportSyncIssue } from '../lib/supabase';
 
 interface ReportsProps {
   contacts: Contact[];
@@ -46,6 +46,8 @@ export const Reports: React.FC<ReportsProps> = ({
       setActiveReport(fresh);
       setReportSuccessToast(true);
       setTimeout(() => setReportSuccessToast(false), 3000);
+    } catch (err) {
+      reportSyncIssue(err instanceof Error ? err.message : 'Report generation failed', 'error');
     } finally {
       setIsGenerating(false);
     }

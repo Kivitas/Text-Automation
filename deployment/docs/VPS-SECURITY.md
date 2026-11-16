@@ -418,7 +418,7 @@ gpg -d -o restored_backup.tar.gz /var/backups/vibe/vibe_backup_20261107_033000Z.
 tar -ztvf restored_backup.tar.gz
 
 # 3. Stop running services before restoring database files
-sudo docker compose -f deployment/docker-compose.yml stop vibe-backend
+sudo docker compose --env-file .env -f deployment/docker-compose.yml stop vibe-backend
 
 # 4. Restore files into the vibe_data volume
 sudo docker run --rm \
@@ -427,7 +427,7 @@ sudo docker run --rm \
   alpine:3.20 tar -xzf /backup/restored_backup.tar.gz -C /target
 
 # 5. Restart services and verify healthcheck
-sudo docker compose -f deployment/docker-compose.yml start vibe-backend
+sudo docker compose --env-file .env -f deployment/docker-compose.yml start vibe-backend
 curl -f http://127.0.0.1:3001/api/health
 ```
 
@@ -454,7 +454,7 @@ Follow these steps immediately if you suspect unauthorized access, token leakage
 Stop the running stack immediately:
 ```bash
 # Stop all containers and prevent auto-restart
-sudo docker compose -f deployment/docker-compose.yml down -v --remove-orphans
+sudo docker compose --env-file .env -f deployment/docker-compose.yml down -v --remove-orphans
 sudo systemctl stop vibe-copilot.service
 
 # If host is compromised, disconnect Tailscale
@@ -521,7 +521,7 @@ To monitor uptime securely:
    `vibe-copilot.service` is configured with `RemainAfterExit=yes` and standard Docker healthcheck monitors:
    ```bash
    # Check container health status
-   sudo docker compose -f deployment/docker-compose.yml ps
+   sudo docker compose --env-file .env -f deployment/docker-compose.yml ps
 
    # Inspect real-time healthcheck probe results
    sudo docker inspect --format='{{json .State.Health}}' vibe-copilot-backend | jq

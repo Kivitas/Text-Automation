@@ -191,10 +191,10 @@ sudo systemctl enable --now vibe-backup.timer
 
 ```bash
 # Check service health and running containers
-sudo docker compose -f deployment/docker-compose.yml ps
+sudo docker compose --env-file .env -f deployment/docker-compose.yml ps
 
 # View live container logs
-sudo docker compose -f deployment/docker-compose.yml logs -f
+sudo docker compose --env-file .env -f deployment/docker-compose.yml logs -f
 
 # Run security audit / re-apply VPS hardening
 sudo ./deployment/harden-vps.sh

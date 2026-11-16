@@ -81,13 +81,19 @@ export class PersistentBrowserController {
       headless: isHeadless,
     });
 
+    // Chromium sandbox is ON by default. Disable explicitly (CHROMIUM_NO_SANDBOX=true) only in
+    // containers where the sandbox cannot start (e.g. no user namespaces under cap_drop ALL).
+    const noSandbox = process.env.CHROMIUM_NO_SANDBOX === 'true';
+    if (noSandbox) {
+      logger.warn('[BrowserController] Chromium sandbox DISABLED via CHROMIUM_NO_SANDBOX=true.');
+    }
+
     try {
       this.context = await chromium.launchPersistentContext(profileDir, {
         headless: isHeadless,
         executablePath,
         args: [
-          '--no-sandbox',
-          '--disable-setuid-sandbox',
+          ...(noSandbox ? ['--no-sandbox', '--disable-setuid-sandbox'] : []),
           '--disable-dev-shm-usage',
           '--disable-blink-features=AutomationControlled',
           '--window-size=1280,800',
