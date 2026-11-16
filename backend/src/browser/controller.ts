@@ -114,6 +114,14 @@ export class PersistentBrowserController {
       this.isRunning = true;
       this.lastError = null;
 
+      this.activePage.on('crash', () => {
+        logger.error('[BrowserController] Active page crashed. Closing context for clean recovery.');
+        this.lastError = 'Browser page crashed';
+        void this.close().then(() => this.launch(isHeadless)).catch((err) => {
+          logger.error('[BrowserController] Recovery relaunch failed:', { error: err });
+        });
+      });
+
       // Initialize CDP Screencast
       await this.initScreencast(this.activePage);
 
@@ -140,6 +148,8 @@ export class PersistentBrowserController {
           // Ignore ack errors during teardown
         }
 
+        if (this.screencastListeners.size === 0) return;
+
         // Broadcast frame to registered WS listeners
         for (const listener of this.screencastListeners) {
           try {
@@ -152,10 +162,10 @@ export class PersistentBrowserController {
 
       await this.cdpSession.send('Page.startScreencast', {
         format: 'jpeg',
-        quality: 75,
+        quality: 72,
         maxWidth: 1280,
         maxHeight: 800,
-        everyNthFrame: 1,
+        everyNthFrame: 2,
       });
 
       logger.info('[BrowserController] Live screencast started successfully.');
@@ -218,8 +228,11 @@ export class PersistentBrowserController {
   /**
    * Remote interaction: Scroll mouse wheel on viewport.
    */
-  public async scroll(deltaX: number, deltaY: number): Promise<void> {
+  public async scroll(deltaX: number, deltaY: number, x?: number, y?: number): Promise<void> {
     if (!this.activePage) return;
+    if (typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y)) {
+      await this.activePage.mouse.move(x, y);
+    }
     await this.activePage.mouse.wheel(deltaX, deltaY);
   }
 

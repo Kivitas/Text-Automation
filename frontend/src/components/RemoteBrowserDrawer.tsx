@@ -35,8 +35,10 @@ export const RemoteBrowserDrawer: React.FC<RemoteBrowserDrawerProps> = ({
   const [activeTab, setActiveTab] = useState<'screencast' | 'connections' | 'anti_ban' | 'telemetry'>('screencast');
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isSimulatingTyping, setIsSimulatingTyping] = useState(false);
-  const [liveFrame, setLiveFrame] = useState<string | null>(null);
+  const [hasLiveStream, setHasLiveStream] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
+  const [connectionExhausted, setConnectionExhausted] = useState(false);
+  const [reconnectSeed, setReconnectSeed] = useState(0);
   const [_currentUrl, setCurrentUrl] = useState('https://www.instagram.com/direct/inbox/');
   const [urlInput, setUrlInput] = useState('https://www.instagram.com/direct/inbox/');
   const [remoteInputText, setRemoteInputText] = useState('');
@@ -51,19 +53,28 @@ export const RemoteBrowserDrawer: React.FC<RemoteBrowserDrawerProps> = ({
   });
   const wsRef = useRef<WebSocket | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const hasStreamRef = useRef(false);
 
   const vpsHttpUrl = getVpsEndpoint();
 
   useEffect(() => {
     if (!isOpen) return;
 
+    const MAX_RECONNECT_ATTEMPTS = 10;
     const cancelRef = { current: false };
     const attemptRef = { current: 0 };
     const abortRef = { current: null as AbortController | null };
     const timeoutRef = { current: null as ReturnType<typeof setTimeout> | null };
+    setConnectionExhausted(false);
 
     const scheduleReconnect = () => {
       if (cancelRef.current) return;
+      if (attemptRef.current >= MAX_RECONNECT_ATTEMPTS) {
+        setConnectionExhausted(true);
+        return;
+      }
       // Exponential backoff: 1s, 2s, 4s, 8s, up to 30s
       const delay = Math.min(1000 * Math.pow(2, attemptRef.current), 30000);
       attemptRef.current += 1;
@@ -136,7 +147,32 @@ export const RemoteBrowserDrawer: React.FC<RemoteBrowserDrawerProps> = ({
           try {
             const msg = JSON.parse(evt.data);
             if (msg.type === 'screencast_frame' && msg.payload?.frame) {
-              setLiveFrame(`data:image/jpeg;base64,${msg.payload.frame}`);
+              if (!hasStreamRef.current) {
+                hasStreamRef.current = true;
+                setHasLiveStream(true);
+              }
+              const raw = atob(msg.payload.frame);
+              const bytes = new Uint8Array(raw.length);
+              for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+              const blob = new Blob([bytes], { type: 'image/jpeg' });
+              void createImageBitmap(blob)
+                .then((bitmap) => {
+                  const canvas = canvasRef.current;
+                  if (!canvas || cancelRef.current) {
+                    bitmap.close();
+                    return;
+                  }
+                  if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
+                    canvas.width = bitmap.width;
+                    canvas.height = bitmap.height;
+                  }
+                  const ctx = canvas.getContext('2d');
+                  if (ctx) {
+                    ctx.drawImage(bitmap, 0, 0);
+                  }
+                  bitmap.close();
+                })
+                .catch(() => {});
             } else if (msg.type === 'browser_status' && msg.payload) {
               if (msg.payload.currentUrl) {
                 setCurrentUrl(msg.payload.currentUrl);
@@ -190,7 +226,7 @@ export const RemoteBrowserDrawer: React.FC<RemoteBrowserDrawerProps> = ({
       }
       setWsConnected(false);
     };
-  }, [isOpen]);
+  }, [isOpen, reconnectSeed]);
 
   if (!isOpen) return null;
 
@@ -241,20 +277,80 @@ export const RemoteBrowserDrawer: React.FC<RemoteBrowserDrawerProps> = ({
     }
   };
 
+  const mapClientPointToRemote = (clientX: number, clientY: number): { x: number; y: number } | null => {
+    const canvas = canvasRef.current;
+    const container = viewportRef.current;
+    const targetEl = canvas && hasStreamRef.current ? canvas : container;
+    if (!targetEl) return null;
+
+    const rect = targetEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+
+    const remoteW = canvas && canvas.width > 0 ? canvas.width : 1280;
+    const remoteH = canvas && canvas.height > 0 ? canvas.height : 800;
+
+    // Account for object-contain letterboxing/pillarboxing inside the element rect
+    const scale = Math.min(rect.width / remoteW, rect.height / remoteH);
+    const drawnW = remoteW * scale;
+    const drawnH = remoteH * scale;
+    const offsetX = rect.left + (rect.width - drawnW) / 2;
+    const offsetY = rect.top + (rect.height - drawnH) / 2;
+
+    const x = Math.max(0, Math.min(remoteW, Math.round((clientX - offsetX) / scale)));
+    const y = Math.max(0, Math.min(remoteH, Math.round((clientY - offsetY) / scale)));
+    return { x, y };
+  };
+
   const handleCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
     viewportRef.current?.focus();
     if (!wsConnected || !wsRef.current) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const scaleX = 1280 / rect.width;
-    const scaleY = 800 / rect.height;
-    const x = Math.round((e.clientX - rect.left) * scaleX);
-    const y = Math.round((e.clientY - rect.top) * scaleY);
-    wsRef.current.send(JSON.stringify({ action: 'mouse_click', x, y }));
+    const pt = mapClientPointToRemote(e.clientX, e.clientY);
+    if (!pt) return;
+    wsRef.current.send(JSON.stringify({ action: 'mouse_click', x: pt.x, y: pt.y }));
   };
 
   const handleCanvasWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     if (!wsConnected || !wsRef.current) return;
-    wsRef.current.send(JSON.stringify({ action: 'mouse_wheel', deltaX: e.deltaX, deltaY: e.deltaY }));
+    const pt = mapClientPointToRemote(e.clientX, e.clientY);
+    wsRef.current.send(
+      JSON.stringify({
+        action: 'mouse_wheel',
+        deltaX: e.deltaX,
+        deltaY: e.deltaY,
+        ...(pt ? { x: pt.x, y: pt.y } : {}),
+      })
+    );
+  };
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 1) {
+      touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    }
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (!wsConnected || !wsRef.current || !touchStartRef.current || e.changedTouches.length === 0) return;
+    const start = touchStartRef.current;
+    const end = e.changedTouches[0];
+    touchStartRef.current = null;
+    const dx = end.clientX - start.x;
+    const dy = end.clientY - start.y;
+    const pt = mapClientPointToRemote(end.clientX, end.clientY);
+    if (!pt) return;
+
+    if (Math.hypot(dx, dy) < 12) {
+      wsRef.current.send(JSON.stringify({ action: 'mouse_click', x: pt.x, y: pt.y }));
+    } else {
+      wsRef.current.send(
+        JSON.stringify({
+          action: 'mouse_wheel',
+          x: pt.x,
+          y: pt.y,
+          deltaX: Math.round(-dx * 2),
+          deltaY: Math.round(-dy * 2),
+        })
+      );
+    }
   };
 
   const handleCanvasKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -495,16 +591,34 @@ export const RemoteBrowserDrawer: React.FC<RemoteBrowserDrawerProps> = ({
                   tabIndex={0}
                   onClick={handleCanvasClick}
                   onWheel={handleCanvasWheel}
+                  onTouchStart={handleTouchStart}
+                  onTouchEnd={handleTouchEnd}
                   onKeyDown={handleCanvasKeyDown}
                   className="relative aspect-[16/10] bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950 flex flex-col justify-between cursor-crosshair select-none focus:outline-none focus:ring-2 focus:ring-fuchsia-500/60"
                 >
-                  {liveFrame ? (
-                    <img
-                      src={liveFrame}
-                      alt="Live Remote Chromium Stream"
-                      className="w-full h-full object-contain"
-                    />
-                  ) : (
+                  <canvas
+                    ref={canvasRef}
+                    aria-label="Live Remote Chromium Stream"
+                    className={`w-full h-full object-contain ${hasLiveStream ? 'block' : 'hidden'}`}
+                  />
+                  {connectionExhausted && !wsConnected && (
+                    <div className="absolute inset-0 z-10 bg-slate-950/85 flex flex-col items-center justify-center gap-3 p-4 text-center">
+                      <p className="text-xs text-rose-300 font-medium">
+                        Lost connection to Remote Browser WebSocket after 10 attempts.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          setReconnectSeed((s) => s + 1);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-xs font-semibold"
+                      >
+                        Reconnect
+                      </button>
+                    </div>
+                  )}
+                  {!hasLiveStream && (
                     <div className="p-4 flex flex-col justify-between h-full">
                       {/* Top Bar inside simulated browser */}
                       <div className="flex items-center justify-between border-b border-slate-800/60 pb-2">
@@ -549,7 +663,7 @@ export const RemoteBrowserDrawer: React.FC<RemoteBrowserDrawerProps> = ({
 
                   {/* Real-time Overlay HUD */}
                   <div className="absolute bottom-2 left-2 flex items-center gap-2 bg-slate-950/80 backdrop-blur-md px-2 py-1 rounded-md border border-slate-800 text-[9px] font-mono text-slate-400">
-                    <span className="text-emerald-400">{liveFrame ? 'LIVE JPEG' : 'CDP READY'}</span>
+                    <span className="text-emerald-400">{hasLiveStream ? 'LIVE CANVAS' : 'CDP READY'}</span>
                     <span>•</span>
                     <span>1280x800</span>
                     <span>•</span>

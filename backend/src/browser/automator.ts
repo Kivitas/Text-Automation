@@ -47,6 +47,7 @@ export class PlatformAutomator extends EventEmitter {
   private lastOutgoingTimestamp: number = 0;
   private activeWatchedContactId: string | null = null;
   private activeWatchedPlatform: Platform | null = null;
+  private isPolling: boolean = false;
   private incomingMessageHandler:
     | ((contactId: string, text: string, platform: Platform) => Promise<any>)
     | null = null;
@@ -258,10 +259,12 @@ export class PlatformAutomator extends EventEmitter {
    * and debug logging replacing silent catches.
    */
   private async pollIncomingMessage(): Promise<void> {
+    if (this.isPolling) return;
     if (!this.activeWatchedContactId || !this.activeWatchedPlatform) return;
     const page = browserController.getActivePage();
     if (!page) return;
 
+    this.isPolling = true;
     try {
       const latestText = await this.scrapeLatestIncomingMessage(this.activeWatchedPlatform);
       if (!latestText || !latestText.trim()) return;
@@ -345,6 +348,8 @@ export class PlatformAutomator extends EventEmitter {
       }
     } catch (err) {
       logger.debug('[PlatformAutomator] Error during pollIncomingMessage cycle:', { error: err });
+    } finally {
+      this.isPolling = false;
     }
   }
 

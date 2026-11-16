@@ -191,8 +191,10 @@ export class VibeWebSocketServer {
     } else if (msg.action === 'key_press' && typeof msg.key === 'string') {
       browserController.pressKey(msg.key).catch((e) => logger.warn('[WS] pressKey failed:', { error: formatError(e) }));
     } else if (msg.action === 'mouse_wheel') {
+      const wheelX = typeof msg.x === 'number' ? msg.x : undefined;
+      const wheelY = typeof msg.y === 'number' ? msg.y : undefined;
       browserController
-        .scroll(Number(msg.deltaX) || 0, Number(msg.deltaY) || 120)
+        .scroll(Number(msg.deltaX) || 0, Number(msg.deltaY) || 120, wheelX, wheelY)
         .catch((e) => logger.warn('[WS] scroll failed:', { error: formatError(e) }));
     } else if (msg.action === 'go_back') {
       browserController.goBack().catch(() => {});

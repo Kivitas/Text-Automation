@@ -35,10 +35,11 @@ export const PLATFORM_SELECTORS: Record<'instagram' | 'whatsapp' | 'generic', Pl
   },
   whatsapp: {
     inputSelectors: [
+      'footer div[role="textbox"][contenteditable="true"]',
       'footer div[contenteditable="true"]',
-      'div[data-tab="10"][contenteditable="true"]',
+      'div[contenteditable="true"][data-lexical-editor="true"]',
       'div[title="Type a message"][contenteditable="true"]',
-      'footer div[role="textbox"]',
+      'div[data-tab="10"][contenteditable="true"]',
       'div[contenteditable="true"]',
     ],
     incomingBubbleSelectors: [
