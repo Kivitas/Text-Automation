@@ -318,14 +318,20 @@ export class LayaDecisionEngine {
 
     let dominantIntent: MessageIntent = 'status_check';
 
-    if (seriousnessIdx >= 3 || subtext === 'seeking_reassurance') {
+    if (seriousnessIdx >= 3) {
       dominantIntent = 'serious_distress';
+    } else if (subtext === 'playful_challenge') {
+      dominantIntent = 'playful_accusation';
+    } else if (subtext === 'seeking_reassurance') {
+      dominantIntent = 'venting_casual';
     } else if (subtext === 'tea_spill') {
       dominantIntent = 'storytelling';
-    } else if (subtext === 'playful_challenge') {
-      dominantIntent = 'roast_banter';
+    } else if (subtext === 'concrete_rescheduling') {
+      dominantIntent = 'making_plans';
     } else if (subtext === 'passive_aggressive_withdrawal') {
-      dominantIntent = 'dry_low_effort';
+      dominantIntent = 'venting_casual';
+    } else if (/\b(seeing anyone|talking to other|are we exclusive|what are we|do you actually like me|would we work out)\b/i.test(lower)) {
+      dominantIntent = 'testing_waters';
     } else if (isSlangOrHyperbole.verdict) {
       dominantIntent = 'humor_hyperbole';
     } else if (isExplicit18Plus.verdict) {
@@ -334,7 +340,7 @@ export class LayaDecisionEngine {
       dominantIntent = 'question_flipped';
     } else if (effortIdx === 0) {
       dominantIntent = 'dry_low_effort';
-    } else if (/\b(free this weekend|free tonight|get dinner|grab drinks|wanna hang|hang out sometime|when are we meeting)\b/i.test(lower) || subtext === 'concrete_rescheduling') {
+    } else if (/\b(free this weekend|free tonight|get dinner|grab drinks|wanna hang|hang out sometime|when are we meeting)\b/i.test(lower)) {
       dominantIntent = 'making_plans';
     } else if (/\b(you are annoying|hate you|you're terrible|such a menace|such trouble|menace to society)\b/i.test(lower)) {
       dominantIntent = 'playful_accusation';

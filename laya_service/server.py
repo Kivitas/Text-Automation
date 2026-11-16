@@ -10,11 +10,12 @@ in a single non-autoregressive forward pass (~35ms) using Laya's choice, score, 
 import hmac
 import os
 import sys
+import threading
 import time
 from typing import Any, Dict, List, Optional
 from fastapi import Depends, FastAPI, Header, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 # Ensure current directory is on sys.path so helper modules can be imported
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -108,18 +109,21 @@ except Exception as exc:
 
 
 class LayaEvalRequest(BaseModel):
-    incoming_message: Optional[str] = None
-    incomingText: Optional[str] = None
-    recent_history: Optional[List[Any]] = None
-    recentHistory: Optional[List[Any]] = None
-    relationship_stage: Optional[str] = None
-    relationshipStage: Optional[str] = None
-    primary_personality: Optional[str] = None
-    primaryPersonality: Optional[str] = None
+    incoming_message: Optional[str] = Field(None, max_length=2000)
+    incomingText: Optional[str] = Field(None, max_length=2000)
+    recent_history: Optional[List[Any]] = Field(None, max_length=50)
+    recentHistory: Optional[List[Any]] = Field(None, max_length=50)
+    relationship_stage: Optional[str] = Field(None, max_length=64)
+    relationshipStage: Optional[str] = Field(None, max_length=64)
+    primary_personality: Optional[str] = Field(None, max_length=64)
+    primaryPersonality: Optional[str] = Field(None, max_length=64)
     contact: Optional[Dict[str, Any]] = None
     allow_explicit_18plus: bool = False
-    hours_since_last_msg: float = 0.5
-    hour_of_day: int = 18
+    hours_since_last_msg: float = Field(0.5, ge=0.0, le=8760.0)
+    hour_of_day: int = Field(18, ge=0, le=23)
+
+
+_calibrate_lock = threading.Lock()
 
 
 LAYA_QUESTIONS = {
@@ -276,6 +280,11 @@ def predict(req: LayaEvalRequest):
 @app.post("/calibrate", dependencies=[Depends(verify_api_key)])
 def calibrate():
     """Triggers calibration head calculation from messaging_dataset.csv."""
+    if not _calibrate_lock.acquire(blocking=False):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Calibration already in progress",
+        )
     try:
         from train_calibrate import calibrate_domain_heads
         calibration = calibrate_domain_heads()
@@ -283,11 +292,13 @@ def calibrate():
             "success": True,
             "calibration": calibration,
         }
-    except Exception as exc:
+    except Exception:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Calibration error: {str(exc)}",
+            detail="Calibration failed due to an internal error",
         )
+    finally:
+        _calibrate_lock.release()
 
 
 if __name__ == "__main__":

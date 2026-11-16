@@ -72,6 +72,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             onSendMessage={onSendMessage}
             onIncomingMessage={onIncomingMessage}
             onRefreshSuggestions={onRefreshSuggestions}
+            onUpdateContact={onUpdateContact}
             onOpenRemoteBrowser={onOpenRemoteBrowser}
           />
         </div>

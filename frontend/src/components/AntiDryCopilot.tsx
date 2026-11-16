@@ -24,6 +24,7 @@ interface AntiDryCopilotProps {
   onSendMessage: (text: string) => Promise<void>;
   onIncomingMessage?: (text: string) => Promise<void>;
   onRefreshSuggestions: () => Promise<void>;
+  onUpdateContact?: (updated: Contact) => Promise<void> | void;
   onOpenRemoteBrowser: () => void;
 }
 
@@ -34,10 +35,12 @@ export const AntiDryCopilot: React.FC<AntiDryCopilotProps> = ({
   onSendMessage,
   onIncomingMessage,
   onRefreshSuggestions,
+  onUpdateContact,
   onOpenRemoteBrowser,
 }) => {
   const [selectedOptionIndex, setSelectedOptionIndex] = useState<number | null>(0);
   const [draftText, setDraftText] = useState<string>('');
+  const [isDraftDirty, setIsDraftDirty] = useState(false);
   const [newIncomingInput, setNewIncomingInput] = useState<string>('');
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [isSending, setIsSending] = useState(false);
@@ -49,16 +52,17 @@ export const AntiDryCopilot: React.FC<AntiDryCopilotProps> = ({
   const incomingMessages = messages.filter(m => m.sender === 'them');
   const latestIncoming = incomingMessages[incomingMessages.length - 1];
 
-  // Set default draft text when suggestion changes
+  // Set default draft text when suggestion changes unless user manually edited it
   React.useEffect(() => {
-    if (suggestion && suggestion.options.length > 0) {
+    if (!isDraftDirty && suggestion && suggestion.options.length > 0) {
       const idx = selectedOptionIndex !== null ? selectedOptionIndex : 0;
       setDraftText(suggestion.options[idx]?.text || '');
     }
-  }, [suggestion, selectedOptionIndex]);
+  }, [suggestion, selectedOptionIndex, isDraftDirty]);
 
   const handleSelectOption = (idx: number, opt: SuggestionOption) => {
     setSelectedOptionIndex(idx);
+    setIsDraftDirty(false);
     setDraftText(opt.text);
   };
 
@@ -244,7 +248,10 @@ export const AntiDryCopilot: React.FC<AntiDryCopilotProps> = ({
         <textarea
           rows={3}
           value={draftText}
-          onChange={(e) => setDraftText(e.target.value)}
+          onChange={(e) => {
+            setIsDraftDirty(true);
+            setDraftText(e.target.value);
+          }}
           placeholder="Select an option above or type your customized reply..."
           className="w-full bg-slate-950 rounded-xl p-3.5 text-sm text-slate-100 placeholder-slate-500 border border-slate-800 focus:outline-none focus:border-fuchsia-500 focus:ring-1 focus:ring-fuchsia-500 resize-none transition-all"
         />
@@ -349,22 +356,26 @@ export const AntiDryCopilot: React.FC<AntiDryCopilotProps> = ({
           isOpen={isPlaygroundOpen}
           onClose={() => setIsPlaygroundOpen(false)}
           activeContact={contact}
-          onApplyPreset={(presetId: string) => {
-            if (contact.personality) {
-              contact.personality.primaryPersonality = presetId;
-            } else {
-              contact.personality = {
-                primaryPersonality: presetId,
-                blendWeight: 75,
-                intensity: 80,
-                customInstructions: '',
-                nicknames: [],
-                insideJokes: [],
-                boundaries: [],
-                allowExplicit18Plus: false,
-              };
+          onApplyPreset={async (presetId: string) => {
+            const updatedContact: Contact = {
+              ...contact,
+              personality: contact.personality
+                ? { ...contact.personality, primaryPersonality: presetId }
+                : {
+                    primaryPersonality: presetId,
+                    blendWeight: 75,
+                    intensity: 80,
+                    customInstructions: '',
+                    nicknames: [],
+                    insideJokes: [],
+                    boundaries: [],
+                    allowExplicit18Plus: false,
+                  },
+            };
+            if (onUpdateContact) {
+              await onUpdateContact(updatedContact);
             }
-            onRefreshSuggestions();
+            await onRefreshSuggestions();
           }}
         />
       )}

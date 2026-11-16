@@ -389,6 +389,8 @@ export class LayaDecisionEngine {
       dominantIntent = 'making_plans';
     } else if (subtext === 'passive_aggressive_withdrawal') {
       dominantIntent = 'venting_casual';
+    } else if (/\b(seeing anyone|talking to other|are we exclusive|what are we|do you actually like me|would we work out)\b/i.test(lower)) {
+      dominantIntent = 'testing_waters';
     } else if (isSlangOrHyperbole.verdict) {
       dominantIntent = 'humor_hyperbole';
     } else if (isExplicit18Plus.verdict) {
