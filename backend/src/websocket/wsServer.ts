@@ -186,7 +186,8 @@ export class VibeWebSocketServer {
     } else if (msg.action === 'mouse_click' && typeof msg.x === 'number' && typeof msg.y === 'number') {
       browserController.clickAt(msg.x, msg.y).catch((e) => logger.warn('[WS] clickAt failed:', { error: formatError(e) }));
     } else if (msg.action === 'type_text' && typeof msg.text === 'string') {
-      browserController.typeInput(msg.text).catch((e) => logger.warn('[WS] typeInput failed:', { error: formatError(e) }));
+      const boundedText = msg.text.slice(0, 4000);
+      browserController.typeInput(boundedText).catch((e) => logger.warn('[WS] typeInput failed:', { error: formatError(e) }));
     } else if (msg.action === 'key_press' && typeof msg.key === 'string') {
       browserController.pressKey(msg.key).catch((e) => logger.warn('[WS] pressKey failed:', { error: formatError(e) }));
     } else if (msg.action === 'mouse_wheel') {

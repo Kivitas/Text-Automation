@@ -48,8 +48,8 @@ class ResilientDatabaseClient implements DatabaseClient {
   }
 
   /**
-   * For read operations: attempts Supabase query first. If Supabase fails,
-   * falls back gracefully to LocalStore to maintain read availability.
+   * For read operations: when connected to Supabase, queries execute strictly against Supabase
+   * (no silent fallback to an unsynchronized LocalStore, preventing split-brain stale reads).
    */
   private async executeRead<T>(
     supabaseFn: (store: SupabaseStore) => Promise<T>,
@@ -59,7 +59,8 @@ class ResilientDatabaseClient implements DatabaseClient {
       try {
         return await supabaseFn(this.supabaseStore);
       } catch (err) {
-        console.warn('[Database] Supabase read error encountered, falling back to Local JSON store:', (err as Error).message);
+        console.error('[Database] Supabase read error encountered:', (err as Error).message);
+        throw err;
       }
     }
     return await localFn(this.localStore);
@@ -228,6 +229,10 @@ class ResilientDatabaseClient implements DatabaseClient {
     if (this.supabaseStore) {
       this.supabaseStore.saveWatcherState(state);
     }
+  }
+
+  getAuditLogs(limit: number = 500): Promise<AuditLogEntry[]> {
+    return this.executeRead((s) => s.getAuditLogs(limit), (l) => l.getAuditLogs(limit));
   }
 
   logAuditEvent(entry: Omit<AuditLogEntry, 'id' | 'createdAt' | 'timestamp'> & { timestamp?: string; createdAt?: string }): Promise<AuditLogEntry> {

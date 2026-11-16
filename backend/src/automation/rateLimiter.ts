@@ -240,9 +240,12 @@ export class RateLimiter {
       if (startMinutes > endMinutes) {
         // Midnight-crossing quiet hours window (e.g. 23:30 to 08:30)
         // If candidate time in tz is before midnight (>= startMinutes), quiet hours ends tomorrow morning in tz.
-        // If candidate time in tz is after midnight (< endMinutes), quiet hours ends today at endMinutes in tz.
+        // Use Date.UTC to normalize month-end / year-end rollovers cleanly.
         if (currentMinutes >= startMinutes) {
-          targetDay += 1;
+          const rolled = new Date(Date.UTC(localYear, localMonth - 1, localDay + 1));
+          targetYear = rolled.getUTCFullYear();
+          targetMonth = rolled.getUTCMonth() + 1;
+          targetDay = rolled.getUTCDate();
         }
       }
 

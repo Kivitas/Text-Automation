@@ -25,6 +25,7 @@ import reportsRouter from './routes/reports';
 import settingsRouter from './routes/settings';
 import browserRouter from './routes/browser';
 import personalitiesRouter from './routes/personalities';
+import exportRouter from './routes/export';
 
 dotenv.config();
 
@@ -124,8 +125,21 @@ app.use((req, _res, next) => {
   next();
 });
 
-// Health check endpoint (exempt from auth)
-app.get('/api/health', async (_req: Request, res: Response) => {
+// Health check endpoint (exempt from auth - returns minimal public status only)
+app.get('/api/health', (_req: Request, res: Response) => {
+  res.json({
+    status: 'ok',
+    service: 'Vibe Copilot Backend & ARM Automation Service',
+    version: '1.0.0',
+    timestamp: new Date().toISOString(),
+  });
+});
+
+// Authentication Middleware on /api
+app.use('/api', authMiddleware);
+
+// Authenticated System Telemetry (moved from public /api/health to prevent info disclosure)
+app.get('/api/system/status', async (_req: Request, res: Response) => {
   try {
     const settings = await db.getSettings();
     const browserStatus = browserController.getStatus();
@@ -172,9 +186,6 @@ app.get('/api/health', async (_req: Request, res: Response) => {
   }
 });
 
-// Authentication Middleware on /api
-app.use('/api', authMiddleware);
-
 // API Routes
 app.use('/api/auth', authRouter);
 app.use('/api/contacts', contactsRouter);
@@ -185,6 +196,7 @@ app.use('/api/reports', reportsRouter);
 app.use('/api/settings', settingsRouter);
 app.use('/api/browser', browserRouter);
 app.use('/api/personalities', personalitiesRouter);
+app.use('/api/export', exportRouter);
 
 // 404 handler
 app.use((_req: Request, res: Response) => {

@@ -205,14 +205,8 @@ export class SupabaseStore implements IDataStore {
   }
 
   async deleteContact(id: string): Promise<boolean> {
-    // Cascade delete across messages, suggestions, facts, reports, and audit entries for complete right-to-erasure
-    await Promise.allSettled([
-      this.client.from('messages').delete().eq('contact_id', id),
-      this.client.from('suggestions').delete().eq('contact_id', id),
-      this.client.from('memory_facts').delete().eq('contact_id', id),
-      this.client.from('contact_reports').delete().eq('contact_id', id),
-      this.client.from('audit_logs').delete().eq('contact_id', id),
-    ]);
+    // Rely on PostgreSQL ON DELETE CASCADE on contacts -> messages, suggestions, memory_facts,
+    // contact_reports, queued_auto_replies, and ON DELETE SET NULL on audit_logs.
     if (this.inMemoryQueue) {
       this.inMemoryQueue = this.inMemoryQueue.filter((q) => q.contactId !== id);
     }
@@ -568,10 +562,19 @@ export class SupabaseStore implements IDataStore {
   }
 
   async addFact(fact: Omit<MemoryFact, 'id' | 'detectedAt'>): Promise<MemoryFact> {
+    const existingFacts = await this.getFacts(fact.contactId);
+    const normalized = fact.fact.trim().toLowerCase();
+    const duplicate = existingFacts.find(
+      (f) => f.category === fact.category && f.fact.trim().toLowerCase() === normalized
+    );
+    if (duplicate) {
+      return duplicate;
+    }
+
     const row: any = {
       contact_id: fact.contactId,
       category: fact.category,
-      fact: fact.fact,
+      fact: fact.fact.trim(),
     };
     if (this.ownerId) row.owner_id = this.ownerId;
 
@@ -708,6 +711,7 @@ export class SupabaseStore implements IDataStore {
       dailyCapPerContact: data.daily_cap_per_contact,
       dailyCapPerPlatform: data.daily_cap_per_platform,
       requireApprovalForAll: data.require_approval_for_all,
+      emergencyStop: data.emergency_stop ?? false,
     };
   }
 
@@ -744,6 +748,7 @@ export class SupabaseStore implements IDataStore {
     if (updates.dailyCapPerContact !== undefined) row.daily_cap_per_contact = updates.dailyCapPerContact;
     if (updates.dailyCapPerPlatform !== undefined) row.daily_cap_per_platform = updates.dailyCapPerPlatform;
     if (updates.requireApprovalForAll !== undefined) row.require_approval_for_all = updates.requireApprovalForAll;
+    if (updates.emergencyStop !== undefined) row.emergency_stop = updates.emergencyStop;
 
     const { data, error } = await this.client
       .from('system_settings')
@@ -824,6 +829,33 @@ export class SupabaseStore implements IDataStore {
 
   savePendingQueue(items: QueuedAutoReply[]): void {
     this.inMemoryQueue = [...items];
+    void this.syncPendingQueueToSupabase(items);
+  }
+
+  private async syncPendingQueueToSupabase(items: QueuedAutoReply[]): Promise<void> {
+    try {
+      const ids = items.map((i) => i.id);
+      if (ids.length === 0) {
+        await this.client.from('queued_auto_replies').delete().neq('id', '');
+        return;
+      }
+      const rows = items.map((item) => ({
+        id: item.id,
+        ...(this.ownerId ? { owner_id: this.ownerId } : {}),
+        contact_id: item.contactId,
+        message_id: item.messageId || null,
+        suggestion_id: item.suggestionId || null,
+        selected_text: item.selectedText,
+        platform: (item as any).platform || 'instagram',
+        delay_seconds: item.delaySeconds,
+        scheduled_time: item.scheduledTime ?? null,
+        status: item.status,
+        updated_at: new Date().toISOString(),
+      }));
+      await this.client.from('queued_auto_replies').upsert(rows);
+    } catch (err) {
+      console.warn('[SupabaseStore] Failed to sync pending queue:', (err as Error).message);
+    }
   }
 
   getWatcherState(): Record<string, { lastMessageHash: string; timestamp: string }> {
@@ -832,6 +864,46 @@ export class SupabaseStore implements IDataStore {
 
   saveWatcherState(state: Record<string, { lastMessageHash: string; timestamp: string }>): void {
     this.inMemoryWatcherState = { ...state };
+    void this.syncWatcherStateToSupabase(state);
+  }
+
+  private async syncWatcherStateToSupabase(
+    state: Record<string, { lastMessageHash: string; timestamp: string }>
+  ): Promise<void> {
+    try {
+      const entries = Object.entries(state);
+      if (entries.length === 0) return;
+      const rows = entries.map(([contactId, val]) => ({
+        contact_id: contactId,
+        ...(this.ownerId ? { owner_id: this.ownerId } : {}),
+        last_message_hash: val.lastMessageHash,
+        timestamp: val.timestamp,
+        updated_at: new Date().toISOString(),
+      }));
+      await this.client.from('watcher_state').upsert(rows);
+    } catch (err) {
+      console.warn('[SupabaseStore] Failed to sync watcher state:', (err as Error).message);
+    }
+  }
+
+  async getAuditLogs(limit: number = 500): Promise<AuditLogEntry[]> {
+    const { data, error } = await this.client
+      .from('audit_logs')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(limit);
+
+    if (error) throw error;
+    return (data || []).map((row: any) => ({
+      id: row.id,
+      timestamp: row.created_at,
+      createdAt: row.created_at,
+      action: row.action,
+      contactId: row.contact_id ?? undefined,
+      platform: row.platform,
+      details: row.details,
+      metadata: row.metadata,
+    }));
   }
 
   async logAuditEvent(entry: Omit<AuditLogEntry, 'id' | 'createdAt' | 'timestamp'> & { timestamp?: string; createdAt?: string }): Promise<AuditLogEntry> {

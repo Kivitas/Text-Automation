@@ -241,6 +241,7 @@ CREATE TABLE IF NOT EXISTS public.system_settings (
     min_delay_seconds INTEGER NOT NULL DEFAULT 120,
     max_delay_seconds INTEGER NOT NULL DEFAULT 480,
     laya_endpoint_url TEXT DEFAULT '',
+    emergency_stop BOOLEAN NOT NULL DEFAULT false,
     updated_at TIMESTAMPTZ DEFAULT now()
 );
 

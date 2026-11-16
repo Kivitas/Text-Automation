@@ -226,41 +226,44 @@ export class AutomationOrchestrator {
       return false;
     }
 
-    // Verify rate limit cap
-    const settings = await db.getSettings();
-    const contactDaily = await db.getDailySendCount(contact.id);
-    const platformDaily = await db.getDailySendCount(undefined, contact.platform);
-    const capCheck = rateLimiter.checkSendCap(
-      contact.id,
-      contact.platform,
-      contactDaily,
-      platformDaily,
-      settings.dailyCapPerContact ?? 25,
-      settings.dailyCapPerPlatform ?? 100
-    );
+    // Verify rate limit cap and record outgoing message atomically under capLock
+    const outgoingMsg = await this.capLock.runExclusive(async () => {
+      const settings = await db.getSettings();
+      const contactDaily = await db.getDailySendCount(contact.id);
+      const platformDaily = await db.getDailySendCount(undefined, contact.platform);
+      const capCheck = rateLimiter.checkSendCap(
+        contact.id,
+        contact.platform,
+        contactDaily,
+        platformDaily,
+        settings.dailyCapPerContact ?? 25,
+        settings.dailyCapPerPlatform ?? 100
+      );
 
-    if (!capCheck.allowed) {
-      logger.warn(`[AutomationOrchestrator] Send cap blocked dispatch for ${contact.name}: ${capCheck.reason}`);
-      await db.logAuditEvent({
-        action: 'cap_exceeded',
+      if (!capCheck.allowed) {
+        logger.warn(`[AutomationOrchestrator] Send cap blocked dispatch for ${contact.name}: ${capCheck.reason}`);
+        await db.logAuditEvent({
+          action: 'cap_exceeded',
+          contactId: contact.id,
+          platform: contact.platform,
+          details: capCheck.reason || 'Daily send cap reached at dispatch',
+        });
+        return null;
+      }
+
+      logger.info(`[AutomationOrchestrator] Executing delayed reply to ${contact.name}: "${queued.selectedText}"`);
+
+      return await db.addMessage({
         contactId: contact.id,
         platform: contact.platform,
-        details: capCheck.reason || 'Daily send cap reached at dispatch',
+        sender: 'me',
+        text: queued.selectedText,
+        timestamp: new Date().toISOString(),
+        status: 'pending_approval',
       });
-      return false;
-    }
-
-    logger.info(`[AutomationOrchestrator] Executing delayed reply to ${contact.name}: "${queued.selectedText}"`);
-
-    // Record outgoing message in DB
-    const outgoingMsg = await db.addMessage({
-      contactId: contact.id,
-      platform: contact.platform,
-      sender: 'me',
-      text: queued.selectedText,
-      timestamp: new Date().toISOString(),
-      status: 'pending_approval',
     });
+
+    if (!outgoingMsg) return false;
 
     // Send through browser automation with thread verification and mutex
     let sendSuccess = false;

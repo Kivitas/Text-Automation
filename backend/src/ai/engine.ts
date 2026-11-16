@@ -137,9 +137,11 @@ export class SuggestionEngine {
 
         const result = await aiProviders.generateSuggestions(prompt, effectiveSettings);
 
-        let providerName: Suggestion['generatedBy'] = 'gemini';
-        if (effectiveSettings.preferredProvider === 'openrouter') providerName = 'openrouter';
-        if (effectiveSettings.preferredProvider === 'anthropic') providerName = 'anthropic';
+        let providerName: Suggestion['generatedBy'] = result.provider || 'gemini';
+        if (!result.provider) {
+          if (effectiveSettings.preferredProvider === 'openrouter') providerName = 'openrouter';
+          if (effectiveSettings.preferredProvider === 'anthropic') providerName = 'anthropic';
+        }
 
         const rawOptions = result.options.slice(0, 3);
         const safeOptions = !allowExplicit

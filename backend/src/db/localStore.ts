@@ -823,7 +823,9 @@ export class LocalStore implements IDataStore {
     this.memoryData.memoryFacts = this.memoryData.memoryFacts.filter((f) => f.contactId !== id);
     this.memoryData.contactReports = this.memoryData.contactReports.filter((r) => r.contactId !== id);
     if (this.memoryData.auditLogs) {
-      this.memoryData.auditLogs = this.memoryData.auditLogs.filter((a) => a.contactId !== id);
+      this.memoryData.auditLogs = this.memoryData.auditLogs.map((a) =>
+        a.contactId === id ? { ...a, contactId: undefined } : a
+      );
     }
     if (this.memoryData.pendingQueue) {
       this.memoryData.pendingQueue = this.memoryData.pendingQueue.filter((q) => q.contactId !== id);
@@ -949,8 +951,20 @@ export class LocalStore implements IDataStore {
   }
 
   async addFact(fact: Omit<MemoryFact, 'id' | 'detectedAt'>): Promise<MemoryFact> {
+    const normalized = fact.fact.trim().toLowerCase();
+    const existing = this.memoryData.memoryFacts.find(
+      (f) =>
+        f.contactId === fact.contactId &&
+        f.category === fact.category &&
+        f.fact.trim().toLowerCase() === normalized
+    );
+    if (existing) {
+      return existing;
+    }
+
     const newFact: MemoryFact = {
       ...fact,
+      fact: fact.fact.trim(),
       id: uuidv4(),
       detectedAt: new Date().toISOString(),
     };
@@ -1050,6 +1064,10 @@ export class LocalStore implements IDataStore {
   saveWatcherState(state: Record<string, { lastMessageHash: string; timestamp: string }>): void {
     this.memoryData.watcherState = { ...state };
     this.persist();
+  }
+
+  async getAuditLogs(limit: number = 500): Promise<AuditLogEntry[]> {
+    return (this.memoryData.auditLogs || []).slice(0, limit);
   }
 
   async logAuditEvent(entry: Omit<AuditLogEntry, 'id' | 'createdAt' | 'timestamp'> & { timestamp?: string; createdAt?: string }): Promise<AuditLogEntry> {

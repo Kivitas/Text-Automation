@@ -13,7 +13,19 @@ const router = Router();
 router.get(
   '/:contactId',
   asyncHandler(async (req: Request, res: Response) => {
-    const messages = await db.getMessages(req.params.contactId as string);
+    let messages = await db.getMessages(req.params.contactId as string);
+    const before = typeof req.query.before === 'string' ? req.query.before : undefined;
+    if (before) {
+      const cutoff = new Date(before).getTime();
+      if (Number.isFinite(cutoff)) {
+        messages = messages.filter((m) => new Date(m.timestamp).getTime() < cutoff);
+      }
+    }
+    const rawLimit = typeof req.query.limit === 'string' ? parseInt(req.query.limit, 10) : NaN;
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 500) : 200;
+    if (messages.length > limit) {
+      messages = messages.slice(-limit);
+    }
     res.json({ success: true, data: messages });
   })
 );
@@ -56,7 +68,11 @@ router.post(
     }
 
     const contact = await db.getContactById(contactId);
-    const targetPlatform = platform || contact?.platform || 'instagram';
+    if (!contact) {
+      res.status(404).json({ success: false, error: 'Contact not found' });
+      return;
+    }
+    const targetPlatform = platform || contact.platform || 'instagram';
 
     // 1. Record in DB
     const outgoingMsg = await db.addMessage({

@@ -28,7 +28,7 @@ router.post(
 
     const requestedModes: string[] =
       Array.isArray(modeIds) && modeIds.length > 0
-        ? modeIds
+        ? modeIds.slice(0, 8).map(String)
         : ['casual', 'blood_god', 'politician', 'gen_z'];
     const customPresets = await db.getPersonalityPresets();
     const results = [];

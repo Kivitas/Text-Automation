@@ -63,6 +63,7 @@ export interface IDataStore {
   savePendingQueue(items: QueuedAutoReply[]): void;
   getWatcherState(): Record<string, { lastMessageHash: string; timestamp: string }>;
   saveWatcherState(state: Record<string, { lastMessageHash: string; timestamp: string }>): void;
+  getAuditLogs(limit?: number): Promise<AuditLogEntry[]>;
   logAuditEvent(entry: Omit<AuditLogEntry, 'id' | 'createdAt' | 'timestamp'> & { timestamp?: string; createdAt?: string }): Promise<AuditLogEntry>;
   getDailySendCount(contactId?: string, platform?: string): Promise<number>;
 

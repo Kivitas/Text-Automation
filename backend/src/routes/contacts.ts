@@ -143,7 +143,13 @@ router.post(
 router.delete(
   '/:id/facts/:factId',
   asyncHandler(async (req: Request, res: Response) => {
+    const contactId = req.params.id as string;
     const factId = req.params.factId as string;
+    const facts = await db.getFacts(contactId);
+    if (!facts.some((f) => f.id === factId)) {
+      res.status(404).json({ success: false, error: 'Fact not found for this contact' });
+      return;
+    }
     const deleted = await db.deleteFact(factId);
     if (!deleted) {
       res.status(404).json({ success: false, error: 'Fact not found' });
@@ -157,9 +163,15 @@ router.delete(
 router.delete(
   '/:id/facts',
   asyncHandler(async (req: Request, res: Response) => {
+    const contactId = req.params.id as string;
     const factId = (req.query.factId || req.body?.factId) as string;
     if (!factId) {
       res.status(400).json({ success: false, error: 'factId is required' });
+      return;
+    }
+    const facts = await db.getFacts(contactId);
+    if (!facts.some((f) => f.id === factId)) {
+      res.status(404).json({ success: false, error: 'Fact not found for this contact' });
       return;
     }
     const deleted = await db.deleteFact(factId);

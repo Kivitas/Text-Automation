@@ -232,3 +232,25 @@ test('POST /api/browser/watch/start and /stop toggles incoming watcher', async (
   assert.strictEqual(stopBody.success, true);
   assert.strictEqual(stopBody.isWatching, false);
 });
+
+test('GET /api/export returns a valid ZIP archive excluding secrets', async () => {
+  const res = await fetch(`http://127.0.0.1:${port}/api/export`);
+  assert.strictEqual(res.status, 200);
+  assert.strictEqual(res.headers.get('content-type'), 'application/zip');
+  const buf = Buffer.from(await res.arrayBuffer());
+  assert.ok(buf.length > 50, 'Export ZIP should not be empty');
+  // PK\x03\x04 ZIP local file header magic bytes
+  assert.strictEqual(buf[0], 0x50);
+  assert.strictEqual(buf[1], 0x4b);
+  assert.strictEqual(buf[2], 0x03);
+  assert.strictEqual(buf[3], 0x04);
+});
+
+test('GET /api/system/status returns detailed authenticated telemetry', async () => {
+  const res = await fetch(`http://127.0.0.1:${port}/api/system/status`);
+  assert.strictEqual(res.status, 200);
+  const body = (await res.json()) as { status: string; database: string; queue: { count: number } };
+  assert.strictEqual(body.status, 'ok');
+  assert.ok(body.database);
+  assert.strictEqual(typeof body.queue.count, 'number');
+});

@@ -4,6 +4,7 @@ import { SYSTEM_PROMPT } from './prompts';
 export interface LLMResponse {
   options: SuggestionOption[];
   rawText: string;
+  provider?: 'gemini' | 'openrouter' | 'anthropic';
   fallback?: boolean;
 }
 
@@ -60,10 +61,15 @@ async function fetchWithTimeoutAndRetry(
       });
       clearTimeout(timer);
 
-      // If 5xx server error and retry available, perform backoff retry
-      if (res.status >= 500 && res.status < 600 && attempt < maxRetries) {
+      // Retry on 5xx server errors or 429 rate-limit responses
+      if (((res.status >= 500 && res.status < 600) || res.status === 429) && attempt < maxRetries) {
         attempt++;
-        await new Promise((r) => setTimeout(r, 600));
+        const retryAfterSec = parseInt(res.headers.get('retry-after') || '', 10);
+        const backoffMs =
+          Number.isFinite(retryAfterSec) && retryAfterSec > 0 && retryAfterSec <= 5
+            ? retryAfterSec * 1000
+            : 600 * attempt;
+        await new Promise((r) => setTimeout(r, backoffMs));
         continue;
       }
 
@@ -93,30 +99,39 @@ export class AIProvidersAdapter {
     settings: AISettings
   ): Promise<LLMResponse> {
     const activeKeys = [settings.geminiApiKey, settings.openrouterApiKey, settings.anthropicApiKey];
-    try {
-      const provider = settings.preferredProvider;
+    const allProviders: Array<'gemini' | 'openrouter' | 'anthropic'> = ['gemini', 'openrouter', 'anthropic'];
+    const orderedProviders = [
+      settings.preferredProvider,
+      ...allProviders.filter((p) => p !== settings.preferredProvider),
+    ].filter((p): p is 'gemini' | 'openrouter' | 'anthropic' => {
+      if (p === 'gemini') return Boolean(settings.geminiApiKey);
+      if (p === 'openrouter') return Boolean(settings.openrouterApiKey);
+      if (p === 'anthropic') return Boolean(settings.anthropicApiKey);
+      return false;
+    });
 
-      if (provider === 'gemini' && settings.geminiApiKey) {
-        return await this.callGemini(prompt, settings);
-      } else if (provider === 'openrouter' && settings.openrouterApiKey) {
-        return await this.callOpenRouter(prompt, settings);
-      } else if (provider === 'anthropic' && settings.anthropicApiKey) {
-        return await this.callAnthropic(prompt, settings);
-      }
-
-      // Try any key that is available as fallback
-      if (settings.geminiApiKey) {
-        return await this.callGemini(prompt, settings);
-      } else if (settings.openrouterApiKey) {
-        return await this.callOpenRouter(prompt, settings);
-      } else if (settings.anthropicApiKey) {
-        return await this.callAnthropic(prompt, settings);
-      }
-
+    if (orderedProviders.length === 0) {
       throw new Error('No AI provider API key configured.');
-    } catch (err: unknown) {
-      throw redactError(err, activeKeys);
     }
+
+    let lastErr: unknown = null;
+    for (const provider of orderedProviders) {
+      try {
+        const result =
+          provider === 'gemini'
+            ? await this.callGemini(prompt, settings)
+            : provider === 'openrouter'
+              ? await this.callOpenRouter(prompt, settings)
+              : await this.callAnthropic(prompt, settings);
+        return { ...result, provider };
+      } catch (err: unknown) {
+        lastErr = err;
+        const safeErr = redactError(err, activeKeys);
+        console.warn(`[AIProvidersAdapter] Provider "${provider}" failed (${safeErr.message}); trying next fallback if available.`);
+      }
+    }
+
+    throw redactError(lastErr, activeKeys);
   }
 
   // --- Google Gemini ---

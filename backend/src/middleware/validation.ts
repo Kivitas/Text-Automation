@@ -111,6 +111,12 @@ export function isSafeRegexPattern(pattern: string): { safe: boolean; error?: st
     return { safe: false, error: 'Rule pattern contains dangerous nested quantifiers (ReDoS risk)' };
   }
 
+  // Detect overlapping alternation inside repeated groups (e.g. (a|a)+, (foo|foobar)*)
+  const repeatedAlternation = /\([^)]*\|[^)]*\)\s*([*+]|\{\d+,?\d*\})/;
+  if (repeatedAlternation.test(pattern)) {
+    return { safe: false, error: 'Rule pattern contains alternation inside a repeated group (ReDoS risk)' };
+  }
+
   // Test compilation with try/catch
   try {
     new RegExp(pattern, 'i');

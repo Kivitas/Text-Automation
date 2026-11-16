@@ -8,6 +8,21 @@ export interface HeuristicMatchResult {
 }
 
 export class HeuristicsEngine {
+  private regexCache: Map<string, RegExp> = new Map();
+
+  private getCachedRegex(pattern: string): RegExp {
+    let compiled = this.regexCache.get(pattern);
+    if (!compiled) {
+      if (this.regexCache.size >= 200) {
+        const oldestKey = this.regexCache.keys().next().value;
+        if (oldestKey !== undefined) this.regexCache.delete(oldestKey);
+      }
+      compiled = new RegExp(pattern, 'i');
+      this.regexCache.set(pattern, compiled);
+    }
+    return compiled;
+  }
+
   /**
    * Evaluates an incoming message against enabled rules, contact stage, and Laya intent.
    * Interpolates variables like {name}, {first_name}, {fact}, {pet}, etc.
@@ -67,7 +82,7 @@ export class HeuristicsEngine {
           return false;
         }
 
-        const regex = new RegExp(rule.pattern, 'i');
+        const regex = this.getCachedRegex(rule.pattern);
         if (regex.test(inputToTest)) return true;
       } else {
         if (inputToTest.toLowerCase().includes(rule.pattern.toLowerCase())) return true;
