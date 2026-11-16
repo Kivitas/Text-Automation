@@ -121,7 +121,7 @@ jobs:
           fi
 
       - name: Run Trivy Vulnerability & Misconfiguration Scan (SARIF output)
-        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # v0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: 'fs,config'
           scan-ref: '.'
@@ -140,7 +140,7 @@ jobs:
         continue-on-error: true
 
       - name: Enforce Trivy Quality Gate (Fail on HIGH/CRITICAL)
-        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # v0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: 'fs,config'
           scan-ref: '.'
@@ -175,7 +175,7 @@ jobs:
         run: docker build -f deployment/Dockerfile.laya -t vibe-laya:security-scan .
 
       - name: Scan Backend Container Image (Fail on HIGH/CRITICAL)
-        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # v0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: 'vibe-backend:security-scan'
           format: 'table'
@@ -184,7 +184,7 @@ jobs:
           trivyignores: '.trivyignore'
 
       - name: Scan Laya Container Image (Fail on HIGH/CRITICAL)
-        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # v0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: 'vibe-laya:security-scan'
           format: 'table'
@@ -205,7 +205,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Generate CycloneDX SBOM for Repository Filesystem
-        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # v0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: 'fs'
           scan-ref: '.'
