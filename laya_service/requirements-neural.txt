@@ -2,5 +2,5 @@
 # Includes base dependencies plus heavy ML packages
 -r requirements.txt
 torch>=2.4.0,<2.6.0
-transformers>=4.46.0,<4.49.0
+transformers>=5.26.0,<5.27.0
 laya @ git+https://github.com/NandhaKishorM/laya.git
