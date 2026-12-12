@@ -1,5 +1,5 @@
 # Build the TypeScript app and keep production Node dependencies.
-FROM node:22-trixie-slim AS builder
+FROM node:25-trixie-slim AS builder
 
 WORKDIR /app/backend
 COPY backend/package*.json ./
