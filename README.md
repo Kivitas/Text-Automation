@@ -42,7 +42,7 @@ Texting someone you like shouldn't feel like a job interview or a high-stakes in
 |       - Keeps you logged into Instagram & WhatsApp Web |
 |       - WebSocket screencast stream to Side Panel      |
 |     * Instant Heuristics Engine (Free, 0ms regex)      |
-|     * BYOK AI Fallback (Gemini Free, OpenRouter, Claude)|
+|     * BYOK and Local AI Providers|
 |     * Anti-Ban Timers (2-8 min delay + jitter)         |
 |     * Memory Extractor & Multi-Period Report Generator |
 +--------------------------------------------------------+
@@ -114,12 +114,13 @@ The backend writes local data in its configured data directory. See [`backend/.e
 
 ## Production deployment
 
-The React frontend runs on Cloudflare Workers Static Assets. The API, persistent browser, and optional Laya service run on your host. Follow the [Cloudflare deployment guide](deployment/cloudflare/README.md) for the Worker, HTTPS tunnel, and access configuration, and the [host deployment guide](deployment/README.md) for the backend. For an existing Supabase database, apply outstanding migrations in order, including `20261107000006_queue_mirror.sql` and `20261107000007_delivery_uncertain.sql`, before starting the updated backend. See the [database guide](database/README.md) for the migration procedure.
+The React frontend runs on Cloudflare Workers Static Assets. The API, persistent browser, and optional Laya service run on your host. Follow the [Cloudflare deployment guide](deployment/cloudflare/README.md) for the Worker, HTTPS tunnel, and access configuration, and the [host deployment guide](deployment/README.md) for the backend. For an existing Supabase database, apply outstanding migrations in order, including `20261107000006_queue_mirror.sql`, `20261107000007_delivery_uncertain.sql`, and `20261107000008_ai_provider_settings.sql` before starting the updated backend. See the [database guide](database/README.md) for the migration procedure.
 
 ## Privacy & BYOK
 * **Zero telemetry.**
 * **Local model:** Run an Ollama model such as `gemma4:e4b` or `qwen3.5:4b` on your VPS. See the [local AI setup](deployment/README.md#optional-local-ai-with-ollama).
-* **Bring Your Own Keys (BYOK):** Use Google Gemini (100% free tier available), OpenRouter (free community models), or Anthropic.
+* **Bring your own keys (BYOK):** Obtain your own key from the provider and enter it under **Settings → AI Engines** for Gemini, OpenRouter, Anthropic, Mistral, Qwen, DeepSeek, or OpenAI. Select the provider and model there. Qwen uses the DashScope International endpoint and requires a key for the Singapore region.
+* **AI Chat:** The chat uses the selected provider and can include global and per-chat instructions. Chat requests go through the VPS backend to that provider. The frontend keeps the recent conversation in memory until the page reloads or you choose New chat. The backend does not persist AI Chat history. Provider privacy and retention policies apply to text sent to cloud providers.
 * Your social session cookies remain strictly inside your private Oracle VPS.
 
 ---

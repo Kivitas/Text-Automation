@@ -154,6 +154,7 @@ All migrations are located in `database/migrations/` and are fully idempotent.
 5. **`20261107000005_queue_watcher_and_emergency_stop.sql`** creates the queue mirror and watcher tables and adds the emergency stop setting.
 6. **`20261107000006_queue_mirror.sql`** adds the paused-reply reason and installs the service-role-only queue reconciliation function.
 7. **`20261107000007_delivery_uncertain.sql`** adds a delivery status for outgoing messages whose outcome needs review.
+8. **`20261107000008_ai_provider_settings.sql`** adds encrypted provider credentials and AI configuration settings.
 
 ### Applying Migrations via Supabase CLI
 ```bash
@@ -173,6 +174,7 @@ Copy and run each migration in numerical sequence:
 5. `database/migrations/20261107000005_queue_watcher_and_emergency_stop.sql`
 6. `database/migrations/20261107000006_queue_mirror.sql`
 7. `database/migrations/20261107000007_delivery_uncertain.sql`
+8. `database/migrations/20261107000008_ai_provider_settings.sql`
 
 ---
 
@@ -197,7 +199,7 @@ Copy and run each migration in numerical sequence:
 Following the database security migrations, the storage layer (`LocalStore`, `SupabaseStore`, and `ResilientDatabaseClient`) implements application-layer cryptographic protections and data lifecycle management:
 
 ### 6.1 Application-Layer Envelope Encryption (`secretBox.ts`)
-- **Key Storage:** Third-party LLM API keys (`geminiApiKey`, `openrouterApiKey`, `anthropicApiKey`) are encrypted before writing to disk (`vibe_db.json`) or Supabase (`system_settings.*_ciphertext` columns).
+- **Key Storage:** Third-party LLM API keys for configured cloud providers are encrypted before writing to disk (`vibe_db.json`) or Supabase (`system_settings.*_ciphertext` columns).
 - **Format:** AES-256-GCM envelope `v1:<keyId>:<ivBase64>:<tagBase64>:<ciphertextBase64>`.
 - **Key Identifier:** Writes include `encryption_key_id` identifying the active cryptographic key.
 - **Tolerant Plaintext Migration:** Existing legacy plaintext entries are transparently decrypted on load and automatically re-encrypted using the active key on the subsequent save cycle.

@@ -19,4 +19,4 @@ export interface RemoteSessionState {
   currentAction?: string;
 }
 
-export type ActiveNavTab = 'dashboard' | 'reports' | 'heuristics' | 'personalities' | 'settings';
+export type ActiveNavTab = 'dashboard' | 'chat' | 'reports' | 'heuristics' | 'personalities' | 'settings';

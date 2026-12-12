@@ -15,36 +15,8 @@ import {
 } from '../types';
 import { IDataStore, PurgeableTable } from './storageInterface';
 import { encryptSecret, decryptSecret } from '../utils/secretBox';
+import { PROVIDER_SECRET_FIELDS } from '../utils/providerSettings';
 import { redactPii, redactPiiObject, isExpired } from '../utils/dataRetention';
-
-function safeEncrypt(value: string | undefined): string | undefined {
-  if (!value || typeof value !== 'string') return value;
-  const trimmed = value.trim();
-  if (!trimmed) return trimmed;
-  try {
-    return encryptSecret(trimmed);
-  } catch (err) {
-    if (process.env.NODE_ENV === 'production') {
-      throw err;
-    }
-    // Passthrough outside production if no key is configured
-    return value;
-  }
-}
-
-function safeDecrypt(value: string | undefined): string | undefined {
-  if (!value || typeof value !== 'string') return value;
-  const trimmed = value.trim();
-  if (!trimmed) return trimmed;
-  try {
-    return decryptSecret(trimmed, { allowPlaintextFallback: true });
-  } catch (err) {
-    if (process.env.NODE_ENV === 'production') {
-      throw err;
-    }
-    return value;
-  }
-}
 
 interface DatabaseSchema {
   contacts: Contact[];
@@ -62,10 +34,7 @@ interface DatabaseSchema {
 
 const DEFAULT_SETTINGS: AISettings = {
   preferredProvider: 'gemini',
-  geminiModel: 'gemini-1.5-flash',
   openrouterBaseUrl: 'https://openrouter.ai/api/v1',
-  openrouterModel: 'meta-llama/llama-3.3-70b-instruct:free',
-  anthropicModel: 'claude-3-5-haiku-latest',
   filterExplicit: true,
   quietHoursStart: '23:30',
   quietHoursEnd: '08:30',
@@ -670,14 +639,11 @@ export class LocalStore implements IDataStore {
         const raw = fs.readFileSync(this.dataFilePath, 'utf-8');
         const parsed = JSON.parse(raw);
         if (parsed.settings) {
-          if (parsed.settings.geminiApiKey) {
-            parsed.settings.geminiApiKey = safeDecrypt(parsed.settings.geminiApiKey);
-          }
-          if (parsed.settings.openrouterApiKey) {
-            parsed.settings.openrouterApiKey = safeDecrypt(parsed.settings.openrouterApiKey);
-          }
-          if (parsed.settings.anthropicApiKey) {
-            parsed.settings.anthropicApiKey = safeDecrypt(parsed.settings.anthropicApiKey);
+          if (parsed.settings.geminiModel === 'gemini-1.5-flash') delete parsed.settings.geminiModel;
+          if (parsed.settings.anthropicModel === 'claude-3-5-haiku-latest') delete parsed.settings.anthropicModel;
+          for (const field of PROVIDER_SECRET_FIELDS) {
+            const value = parsed.settings[field];
+            if (typeof value === 'string' && value) parsed.settings[field] = decryptSecret(value);
           }
         }
         return {
@@ -694,7 +660,9 @@ export class LocalStore implements IDataStore {
           auditLogs: parsed.auditLogs || [],
         };
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
+        const message = err instanceof SyntaxError
+          ? 'Invalid JSON in local database.'
+          : err instanceof Error ? err.message : String(err);
         console.error(
           `[LocalStore] CRITICAL: Failed to read or decrypt existing database at ${this.dataFilePath}. Refusing to overwrite with seed data.`,
           message
@@ -724,15 +692,12 @@ export class LocalStore implements IDataStore {
   }
 
   private saveToFile(data: DatabaseSchema, strict = false): void {
-    const serializedData: DatabaseSchema = {
-      ...data,
-      settings: {
-        ...data.settings,
-        geminiApiKey: safeEncrypt(data.settings?.geminiApiKey),
-        openrouterApiKey: safeEncrypt(data.settings?.openrouterApiKey),
-        anthropicApiKey: safeEncrypt(data.settings?.anthropicApiKey),
-      },
-    };
+    const settings = { ...data.settings };
+    for (const field of PROVIDER_SECRET_FIELDS) {
+      const value = settings[field]?.trim();
+      if (value) settings[field] = encryptSecret(value);
+    }
+    const serializedData: DatabaseSchema = { ...data, settings };
     const tempFile = `${this.dataFilePath}.tmp.${process.pid}.${Date.now()}`;
     const serialized = JSON.stringify(serializedData, null, 2);
 
@@ -1032,12 +997,11 @@ export class LocalStore implements IDataStore {
   }
 
   async updateSettings(updates: Partial<AISettings>): Promise<AISettings> {
-    this.memoryData.settings = {
-      ...this.memoryData.settings,
-      ...updates,
-    };
-    this.persist();
-    return { ...this.memoryData.settings };
+    const settings = { ...this.memoryData.settings, ...updates };
+    const nextData = { ...this.memoryData, settings };
+    this.saveToFile(nextData, true);
+    this.memoryData = nextData;
+    return { ...settings };
   }
 
   // --- Custom Personality Presets ---

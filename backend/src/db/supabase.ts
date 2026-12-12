@@ -1,3 +1,4 @@
+import { CLOUD_AI_PROVIDERS } from '../../../shared/types';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import {
   Contact,
@@ -14,34 +15,6 @@ import {
 import { IDataStore, PurgeableTable } from './storageInterface';
 import { encryptSecret, decryptSecret, secretBox } from '../utils/secretBox';
 import { redactPii, redactPiiObject } from '../utils/dataRetention';
-
-function safeEncrypt(value: string | undefined): string | undefined {
-  if (!value || typeof value !== 'string') return value;
-  const trimmed = value.trim();
-  if (!trimmed) return trimmed;
-  try {
-    return encryptSecret(trimmed);
-  } catch (err) {
-    if (process.env.NODE_ENV === 'production') {
-      throw err;
-    }
-    return value;
-  }
-}
-
-function safeDecrypt(value: string | undefined): string | undefined {
-  if (!value || typeof value !== 'string') return value;
-  const trimmed = value.trim();
-  if (!trimmed) return trimmed;
-  try {
-    return decryptSecret(trimmed, { allowPlaintextFallback: true });
-  } catch (err) {
-    if (process.env.NODE_ENV === 'production') {
-      throw err;
-    }
-    return value;
-  }
-}
 
 export class SupabaseStore implements IDataStore {
   private client: SupabaseClient;
@@ -674,10 +647,7 @@ export class SupabaseStore implements IDataStore {
     if (error || !data) {
       return {
         preferredProvider: 'gemini',
-        geminiModel: 'gemini-1.5-flash',
         openrouterBaseUrl: 'https://openrouter.ai/api/v1',
-        openrouterModel: 'meta-llama/llama-3.3-70b-instruct:free',
-        anthropicModel: 'claude-3-5-haiku-latest',
         filterExplicit: true,
         quietHoursStart: '23:30',
         quietHoursEnd: '08:30',
@@ -686,20 +656,22 @@ export class SupabaseStore implements IDataStore {
       };
     }
 
-    // Read ciphertext columns and decrypt, keeping tolerant reads of legacy plaintext
-    const rawGemini = data.gemini_api_key_ciphertext || data.gemini_api_key_deprecated || data.gemini_api_key || '';
-    const rawOpenrouter = data.openrouter_api_key_ciphertext || data.openrouter_api_key_deprecated || data.openrouter_api_key || '';
-    const rawAnthropic = data.anthropic_api_key_ciphertext || data.anthropic_api_key_deprecated || data.anthropic_api_key || '';
+    const providerSettings: Partial<AISettings> = {};
+    for (const provider of CLOUD_AI_PROVIDERS) {
+      const ciphertext = data[`${provider}_api_key_ciphertext`];
+      // A null ciphertext explicitly clears the key. Older migrations used an
+      // empty string by default and may still have a legacy plaintext value.
+      const legacy = data[`${provider}_api_key_deprecated`] || data[`${provider}_api_key`];
+      const value = ciphertext === null ? '' : (ciphertext || legacy);
+      providerSettings[`${provider}ApiKey`] = typeof value === 'string' && value ? decryptSecret(value) : '';
+      providerSettings[`${provider}Model`] = data[`${provider}_model`] ?? undefined;
+    }
 
     return {
       preferredProvider: data.preferred_provider,
-      geminiApiKey: rawGemini ? safeDecrypt(rawGemini) : '',
-      geminiModel: data.gemini_model,
-      openrouterApiKey: rawOpenrouter ? safeDecrypt(rawOpenrouter) : '',
+      ...providerSettings,
       openrouterBaseUrl: data.openrouter_base_url,
-      openrouterModel: data.openrouter_model,
-      anthropicApiKey: rawAnthropic ? safeDecrypt(rawAnthropic) : '',
-      anthropicModel: data.anthropic_model,
+      customInstructions: data.custom_instructions,
       layaEndpointUrl: data.laya_endpoint_url,
       filterExplicit: data.filter_explicit,
       quietHoursStart: data.quiet_hours_start,
@@ -724,19 +696,13 @@ export class SupabaseStore implements IDataStore {
       row.owner_id = this.ownerId;
     }
     if (updates.preferredProvider !== undefined) row.preferred_provider = updates.preferredProvider;
-    if (updates.geminiApiKey !== undefined) {
-      row.gemini_api_key_ciphertext = updates.geminiApiKey ? safeEncrypt(updates.geminiApiKey) : '';
+    for (const provider of CLOUD_AI_PROVIDERS) {
+      const key = updates[`${provider}ApiKey`];
+      const model = updates[`${provider}Model`];
+      if (key !== undefined) row[`${provider}_api_key_ciphertext`] = key.trim() ? encryptSecret(key.trim()) : null;
+      if (model !== undefined) row[`${provider}_model`] = model;
     }
-    if (updates.geminiModel !== undefined) row.gemini_model = updates.geminiModel;
-    if (updates.openrouterApiKey !== undefined) {
-      row.openrouter_api_key_ciphertext = updates.openrouterApiKey ? safeEncrypt(updates.openrouterApiKey) : '';
-    }
-    if (updates.openrouterBaseUrl !== undefined) row.openrouter_base_url = updates.openrouterBaseUrl;
-    if (updates.openrouterModel !== undefined) row.openrouter_model = updates.openrouterModel;
-    if (updates.anthropicApiKey !== undefined) {
-      row.anthropic_api_key_ciphertext = updates.anthropicApiKey ? safeEncrypt(updates.anthropicApiKey) : '';
-    }
-    if (updates.anthropicModel !== undefined) row.anthropic_model = updates.anthropicModel;
+    if (updates.customInstructions !== undefined) row.custom_instructions = updates.customInstructions;
     if (updates.layaEndpointUrl !== undefined) row.laya_endpoint_url = updates.layaEndpointUrl;
     if (updates.filterExplicit !== undefined) row.filter_explicit = updates.filterExplicit;
     if (updates.quietHoursStart !== undefined) row.quiet_hours_start = updates.quietHoursStart;

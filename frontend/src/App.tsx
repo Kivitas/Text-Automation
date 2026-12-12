@@ -30,6 +30,7 @@ import { Dashboard } from './components/Dashboard';
 import { Reports } from './components/Reports';
 import { HeuristicsManager } from './components/HeuristicsManager';
 import { SettingsView } from './components/SettingsView';
+import { ChatView } from './components/ChatView';
 import { RemoteBrowserDrawer } from './components/RemoteBrowserDrawer';
 import { PersonalityLibraryModal } from './components/PersonalityLibraryModal';
 import { PersonalityPlaygroundModal } from './components/PersonalityPlaygroundModal';
@@ -318,6 +319,10 @@ export function App() {
             />
           </div>
         )}
+
+        <div hidden={activeTab !== 'chat'}>
+          <ChatView active={activeTab === 'chat'} onOpenSettings={() => setActiveTab('settings')} />
+        </div>
 
         {activeTab === 'settings' && (
           <SettingsView

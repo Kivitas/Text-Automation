@@ -6,7 +6,7 @@ import {
   BUILT_IN_PERSONALITIES, 
   generateDynamicPersonalityReplies 
 } from '../lib/personalities';
-import { Contact } from '../types';
+import { CHAT_LIMITS, type ChatMessage, type Contact } from '../types';
 import { 
   getBackendApiKey, 
   saveBackendApiKey, 
@@ -15,6 +15,8 @@ import {
   isMaskedKey, 
   localStore, 
   apiSaveSettings, 
+  apiChat,
+  recentChatMessages,
   apiDeleteHeuristic, 
   apiDeleteMemoryFact,
   apiSendMessage,
@@ -470,6 +472,63 @@ describe('Backend Security, Storage Migration, and Masked Key Handling', () => {
       assert.equal((capturedBody as any).filterExplicit, true);
     } finally {
       globalThis.fetch = originalFetch;
+    }
+  });
+
+  test('hosted provider settings preserve clear operations and keep keys and instructions on the VPS', async () => {
+    const originalFetch = globalThis.fetch;
+    mockLocalStorage.clear();
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      assert.equal(init?.redirect, 'error');
+      assert.deepEqual(JSON.parse(String(init?.body)), {
+        mistralApiKey: '', qwenApiKey: 'new-test-key', deepseekModel: '', customInstructions: 'Local fixture',
+      });
+      return Response.json({ success: true, data: { mistralConfigured: false, qwenConfigured: true } });
+    }) as typeof fetch;
+    try {
+      await apiSaveSettings({
+        mistralApiKey: '', qwenApiKey: 'new-test-key', deepseekModel: '',
+        openaiApiKey: '••••••••', customInstructions: 'Local fixture',
+      });
+      assert.equal(localStore.getAISettings().deepseekModel, '');
+      assert.doesNotMatch(localStoreMap.vibe_ai_settings, /ApiKey|Local fixture/);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test('chat sends bounded recent turns to the authenticated backend without persisting messages', async () => {
+    const originalFetch = globalThis.fetch;
+    mockLocalStorage.clear();
+    saveBackendApiKey('test-chat-backend-key', false);
+    const longText = 'a'.repeat(CHAT_LIMITS.messageCharacters + 40);
+    const messages: ChatMessage[] = Array.from({ length: 38 }, (_, index) => ({
+      role: index % 2 === 0 ? 'user' : 'assistant', content: longText,
+    }));
+    const latest = { role: 'user', content: 'Latest question' } as const;
+    messages.push(latest);
+    const recent = recentChatMessages(messages);
+    assert.equal(recent[0].role, 'user');
+    assert.deepEqual(recent.at(-1), latest);
+    assert.ok(recent.length <= CHAT_LIMITS.messages);
+    assert.ok(recent.reduce((sum, message) => sum + message.content.length, 0) <= CHAT_LIMITS.historyCharacters);
+    assert.ok(recent.every(({ content }) => content.length <= CHAT_LIMITS.messageCharacters));
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      assert.match(String(input), /\/api\/chat$/);
+      assert.equal(init?.redirect, 'error');
+      assert.equal(new Headers(init?.headers).get('X-Vibe-Api-Key'), 'test-chat-backend-key');
+      assert.deepEqual(JSON.parse(String(init?.body)), {
+        messages: recent, provider: 'ollama', customInstructions: 'Keep the answer concise',
+      });
+      return Response.json({ success: true, data: { text: 'Fixture answer', provider: 'ollama', model: 'fixture' } });
+    }) as typeof fetch;
+    try {
+      const reply = await apiChat(messages, 'ollama', 'Keep the answer concise', new AbortController().signal);
+      assert.equal(reply.text, 'Fixture answer');
+      assert.deepEqual(Object.keys(localStoreMap), []);
+    } finally {
+      globalThis.fetch = originalFetch;
+      saveBackendApiKey('', false);
     }
   });
 

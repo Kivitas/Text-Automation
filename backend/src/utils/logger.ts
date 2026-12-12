@@ -1,3 +1,5 @@
+import { isCredentialField, redactCredentialText } from './credentialRedaction';
+
 /**
  * Structured Redacting Logger (Pino-compatible JSON format)
  * Automatically sanitizes query parameters, auth headers, and sensitive tokens
@@ -5,14 +7,13 @@
  */
 
 const SENSITIVE_PARAM_REGEX = /([?&](?:ticket|token|apiKey|api_key|key|secret|auth|authorization|password|bearer|access_token|refresh_token)=)([^&]*)/gi;
-const SENSITIVE_KEY_REGEX = /^(ticket|ws_ticket|wsticket|token|apikey|api_key|key|secret|password|authorization|x-vibe-api-key|cookie|set-cookie|bearer|private_key|privatekey)$/i;
 
 /**
  * Strips sensitive query parameter values from URLs or path strings.
  */
 export function sanitizeUrl(urlStr: string): string {
   if (!urlStr || typeof urlStr !== 'string') return urlStr;
-  return urlStr.replace(SENSITIVE_PARAM_REGEX, '$1[REDACTED]');
+  return redactCredentialText(urlStr).replace(SENSITIVE_PARAM_REGEX, '$1[REDACTED]');
 }
 
 /**
@@ -21,7 +22,7 @@ export function sanitizeUrl(urlStr: string): string {
 export function sanitizeHeaders(headers: Record<string, unknown>): Record<string, unknown> {
   const sanitized: Record<string, unknown> = {};
   for (const [key, val] of Object.entries(headers)) {
-    if (SENSITIVE_KEY_REGEX.test(key)) {
+    if (isCredentialField(key)) {
       sanitized[key] = '[REDACTED]';
     } else {
       sanitized[key] = val;
@@ -44,7 +45,7 @@ export function sanitizeData(data: unknown): unknown {
   if (typeof data === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(data as Record<string, unknown>)) {
-      if (SENSITIVE_KEY_REGEX.test(k)) {
+      if (isCredentialField(k)) {
         out[k] = '[REDACTED]';
       } else if (typeof v === 'string') {
         out[k] = sanitizeUrl(v);

@@ -3,6 +3,7 @@ import { ActiveNavTab, RemoteSessionState } from '../types';
 import { 
   Sparkles, 
   MessageSquare, 
+  Bot,
   BarChart3, 
   Brain, 
   Settings as SettingsIcon, 
@@ -53,34 +54,48 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         {/* Laptop / Desktop Top Navigation */}
-        <nav className="hidden md:flex items-center gap-1 bg-slate-900/90 p-1 rounded-xl border border-slate-800">
+        <nav aria-label="Main navigation" className="hidden lg:flex items-center gap-1 bg-slate-900/90 p-1 rounded-xl border border-slate-800">
           <button
             onClick={() => setActiveTab('dashboard')}
-            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-sm font-medium transition-all ${
+            className={`flex items-center gap-1.5 px-2.5 xl:px-3.5 py-1.5 rounded-lg text-sm font-medium transition-all ${
               activeTab === 'dashboard'
                 ? 'bg-gradient-to-r from-fuchsia-600 to-pink-600 text-white shadow-md'
                 : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
             }`}
           >
             <MessageSquare className="w-4 h-4" />
-            <span>Copilot & Chats</span>
+            <span>Copilot</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('chat')}
+            aria-current={activeTab === 'chat' ? 'page' : undefined}
+            className={`flex items-center gap-1.5 px-2.5 xl:px-3.5 py-1.5 rounded-lg text-sm font-medium transition-all ${
+              activeTab === 'chat'
+                ? 'bg-gradient-to-r from-fuchsia-600 to-pink-600 text-white shadow-md'
+                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+            }`}
+          >
+            <Bot className="w-4 h-4" aria-hidden="true" />
+            <span>AI Chat</span>
           </button>
 
           <button
             onClick={() => setActiveTab('reports')}
-            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-sm font-medium transition-all ${
+            className={`flex items-center gap-1.5 px-2.5 xl:px-3.5 py-1.5 rounded-lg text-sm font-medium transition-all ${
               activeTab === 'reports'
                 ? 'bg-gradient-to-r from-fuchsia-600 to-pink-600 text-white shadow-md'
                 : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
             }`}
           >
             <BarChart3 className="w-4 h-4" />
-            <span>Reports & Coaching</span>
+            <span>Reports</span>
           </button>
 
           <button
             onClick={() => setActiveTab('heuristics')}
-            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-sm font-medium transition-all ${
+            className={`flex items-center gap-1.5 px-2.5 xl:px-3.5 py-1.5 rounded-lg text-sm font-medium transition-all ${
               activeTab === 'heuristics'
                 ? 'bg-gradient-to-r from-fuchsia-600 to-pink-600 text-white shadow-md'
                 : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
@@ -92,19 +107,19 @@ export const Header: React.FC<HeaderProps> = ({
 
           <button
             onClick={() => setActiveTab('personalities')}
-            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-sm font-medium transition-all ${
+            className={`flex items-center gap-1.5 px-2.5 xl:px-3.5 py-1.5 rounded-lg text-sm font-medium transition-all ${
               activeTab === 'personalities'
                 ? 'bg-gradient-to-r from-fuchsia-600 to-pink-600 text-white shadow-md'
                 : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
             }`}
           >
             <Sparkles className="w-4 h-4" />
-            <span>Personalities (55)</span>
+            <span>Modes</span>
           </button>
 
           <button
             onClick={() => setActiveTab('settings')}
-            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-sm font-medium transition-all ${
+            className={`flex items-center gap-1.5 px-2.5 xl:px-3.5 py-1.5 rounded-lg text-sm font-medium transition-all ${
               activeTab === 'settings'
                 ? 'bg-gradient-to-r from-fuchsia-600 to-pink-600 text-white shadow-md'
                 : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
@@ -120,7 +135,7 @@ export const Header: React.FC<HeaderProps> = ({
           {/* Supabase Sync Badge */}
           <div 
             title={isSupabaseConnected ? "Supabase Cloud Connected" : "Local Storage Demo Mode (No DB configuration needed)"}
-            className={`hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border ${
+            className={`hidden xl:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border ${
               isSupabaseConnected 
                 ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' 
                 : 'bg-slate-800/80 text-slate-400 border-slate-700/60'
@@ -133,7 +148,7 @@ export const Header: React.FC<HeaderProps> = ({
           {/* Anti-Ban Active Guardrail Badge */}
           <div 
             title="Safe Non-Explicit Banter Guardrail Active"
-            className="hidden sm:flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-cyan-500/10 text-cyan-400 border border-cyan-500/20"
+            className="hidden xl:flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-cyan-500/10 text-cyan-400 border border-cyan-500/20"
           >
             <ShieldCheck className="w-3.5 h-3.5" />
             <span>Anti-Ban Active</span>

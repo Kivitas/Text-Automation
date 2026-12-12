@@ -9,6 +9,7 @@ process.env.NODE_ENV = 'test';
 import assert from 'assert';
 import test from 'node:test';
 import http from 'http';
+import { inflateRawSync } from 'node:zlib';
 import type { Express } from 'express';
 
 let app: Express;
@@ -253,4 +254,73 @@ test('GET /api/system/status returns detailed authenticated telemetry', async ()
   assert.strictEqual(body.status, 'ok');
   assert.ok(body.database);
   assert.strictEqual(typeof body.queue.count, 'number');
+});
+
+test('settings responses and exported ZIP never include provider key bytes', async (context) => {
+  const { secretBox } = await import('../utils/secretBox');
+  const { db } = await import('../db');
+  secretBox.setKeyRing({ apiTestKey: Buffer.alloc(32, 17) });
+  context.after(async () => {
+    try {
+      await db.updateSettings({ openaiApiKey: '' });
+    } finally {
+      secretBox.initializeFromEnv();
+    }
+  });
+
+  const credential = 'fixture-openai-opaque-credential';
+  const url = `http://127.0.0.1:${port}/api`;
+  const put = await fetch(url + '/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ preferredProvider: 'openai', openaiApiKey: credential, openaiModel: 'gpt-4o-mini' }),
+  });
+  assert.equal(put.status, 200);
+  assert.equal(put.headers.get('cache-control'), 'no-store');
+  const response = await put.text();
+  assert.ok(!response.includes(credential));
+  assert.equal(JSON.parse(response).data.openaiApiKey, '••••••••');
+
+  const get = await fetch(url + '/settings');
+  assert.equal(get.headers.get('cache-control'), 'no-store');
+  const settings = await get.json() as { data: { openaiConfigured: boolean } };
+  assert.equal(settings.data.openaiConfigured, true);
+
+  const [contact] = await db.getContacts();
+  await db.addMessage({
+    contactId: contact.id,
+    platform: contact.platform,
+    sender: 'me',
+    text: `This synthetic message includes ${credential}`,
+    timestamp: new Date().toISOString(),
+    status: 'sent',
+  });
+  const exportResponse = await fetch(url + '/export');
+  const zip = Buffer.from(await exportResponse.arrayBuffer());
+  let csv: string | undefined;
+  for (let offset = 0; offset + 30 <= zip.length && zip.readUInt32LE(offset) === 0x04034b50;) {
+    const compressedSize = zip.readUInt32LE(offset + 18);
+    const nameLength = zip.readUInt16LE(offset + 26);
+    const extraLength = zip.readUInt16LE(offset + 28);
+    const name = zip.toString('utf8', offset + 30, offset + 30 + nameLength);
+    const dataOffset = offset + 30 + nameLength + extraLength;
+    const content = inflateRawSync(zip.subarray(dataOffset, dataOffset + compressedSize)).toString('utf8');
+    assert.ok(!content.includes(credential));
+    if (name === 'messages.csv') csv = content;
+    offset = dataOffset + compressedSize;
+  }
+  assert.match(csv ?? '', /This synthetic message includes \[REDACTED_SECRET\]/);
+});
+
+test('malformed credential JSON gets a constant error response and log', async (context) => {
+  const { logger } = await import('../utils/logger');
+  const logged = context.mock.method(logger, 'error', () => {});
+  const response = await fetch(`http://127.0.0.1:${port}/api/settings`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{"openaiApiKey":fixture-malformed-credential}',
+  });
+  assert.equal(response.status, 400);
+  assert.equal((await response.json() as { error: string }).error, 'Malformed JSON request body.');
+  assert.doesNotMatch(JSON.stringify(logged.mock.calls.map((call) => call.arguments)), /fixture-malformed-credential/);
 });

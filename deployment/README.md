@@ -154,6 +154,16 @@ QUIET_HOURS_START=23:30
 QUIET_HOURS_END=08:30
 ```
 
+### Provider credentials and models
+
+Get a key from each cloud provider you want to use. In **Settings → AI Engines**, enter the key, select a provider and model, and save. The Qwen option uses DashScope International in Singapore and requires a key issued for that region. Global custom instructions apply across AI requests and are limited to 2,000 characters. AI Chat also accepts optional per-chat instructions.
+
+To save provider keys in Settings, configure `VIBE_DATA_KEY` on the VPS as a base64-encoded 32-byte key. Keep the key available across restarts and back it up securely. Stored provider keys are encrypted in the local store or Supabase. Settings displays a masked value. Clearing a saved key removes that saved value, while any server environment fallback remains available. A saved key and model take precedence over their VPS environment defaults. A blank model uses the configured or built-in default.
+
+For server-only fallback credentials, set the relevant `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `MISTRAL_API_KEY`, `QWEN_API_KEY`, `DEEPSEEK_API_KEY`, or `OPENAI_API_KEY` in the backend environment. The corresponding model variables use the same prefix with `_MODEL`. OpenRouter uses its fixed provider endpoint. Never put provider keys into frontend `VITE_*` settings.
+
+AI Chat sends its prompt and supplied chat history through the backend to the selected provider without switching providers. Recent chat history stays in frontend memory until a page reload or New chat. The backend does not persist AI Chat history. Providers handle submitted content under their own privacy and retention policies. Suggestion generation can use built-in suggestions when inference fails.
+
 ### Optional local AI with Ollama
 
 The `local-ai` Compose profile adds CPU inference on the VPS. The Ollama API is reachable over the Docker bridge. It has no published host port. The `vibe_ollama_models` volume holds downloaded model weights across restarts. Start with one quantized 4B-class model. Plan for at least 12 GB of total VPS RAM when running Vibe, Chromium, Laya, and the model together, plus several GB of disk for the image and weights. CPU-only replies can take several seconds or longer.

@@ -242,3 +242,31 @@ test('validateSettingsBody checks allowed providers and non-negative delays', ()
   assert.equal(negativeMin.calledNext, false);
   assert.equal(negativeMin.statusCode, 400);
 });
+
+test('validates new provider settings and rejects invalid key and model types', () => {
+  const valid = testMiddleware(validateSettingsBody, {
+    body: {
+      preferredProvider: 'qwen',
+      mistralApiKey: '••••••••',
+      qwenApiKey: 'fixture-qwen-key',
+      deepseekApiKey: '',
+      openaiModel: 'gpt-4o-mini',
+      customInstructions: 'Write clearly.\nUse short paragraphs.',
+    },
+  });
+  assert.equal(valid.calledNext, true);
+
+  for (const body of [
+    { mistralApiKey: { key: 'value' } },
+    { deepseekApiKey: 'injected\r\nvalue' },
+    { openaiApiKey: null },
+    { openaiModel: '../other' },
+    { qwenModel: 'qwen/../other' },
+    { mistralModel: 'qwen with invalid spaces' },
+    { customInstructions: 'x'.repeat(2001) },
+  ]) {
+    const invalid = testMiddleware(validateSettingsBody, { body });
+    assert.equal(invalid.calledNext, false);
+    assert.equal(invalid.statusCode, 400);
+  }
+});

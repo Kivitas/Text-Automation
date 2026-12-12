@@ -43,7 +43,9 @@ export function globalErrorHandler(
     return next(err);
   }
 
-  const message = formatError(err);
+  const malformedJson = err && typeof err === 'object' &&
+    'type' in err && err.type === 'entity.parse.failed';
+  const message = malformedJson ? 'Malformed JSON request body.' : formatError(err);
   const status =
     err && typeof err === 'object' && ('statusCode' in err || 'status' in err)
       ? Number((err as Record<string, unknown>).statusCode || (err as Record<string, unknown>).status)
@@ -53,7 +55,7 @@ export function globalErrorHandler(
 
   logger.error(`[HTTP Exception] ${req.method} ${req.originalUrl || req.url}: ${message}`, {
     status: validStatus,
-    stack: err instanceof Error ? err.stack : undefined,
+    stack: !malformedJson && err instanceof Error ? err.stack : undefined,
   });
 
   const isProduction = process.env.NODE_ENV === 'production';

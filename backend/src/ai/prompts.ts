@@ -1,6 +1,8 @@
 import { Contact, Message, MemoryFact, PersonalityPreset, ResponseStrategy } from '../types';
 import { personalityLibrary } from '../personalities/library';
 
+export const CHAT_SYSTEM_PROMPT = 'You are Vibe, a helpful AI assistant. For messaging assistance, offer drafts and advice the user can review. Never claim to send messages or take actions on behalf of the user.';
+
 export const SYSTEM_PROMPT = `You are Vibe — the ultimate social communication copilot.
 Your mission: Generate authentic, magnetic, non-repetitive responses tailored exactly to the contact's relationship, assigned personality mode, and conversational history.
 

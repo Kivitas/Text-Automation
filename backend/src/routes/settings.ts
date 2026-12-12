@@ -4,54 +4,56 @@ import { rateLimiter } from '../automation/rateLimiter';
 import { automationQueue } from '../automation/queue';
 import { validateSettingsBody } from '../middleware/validation';
 import { asyncHandler } from '../middleware/errorHandler';
+import { CLOUD_AI_PROVIDERS } from '../../../shared/types';
 import { AISettings } from '../types';
-import { getOllamaConfiguration } from '../ai/providers';
+import { isMaskedProviderKey, PROVIDER_SECRET_FIELDS, SETTINGS_FIELDS } from '../utils/providerSettings';
+import { redactCredentialText } from '../utils/credentialRedaction';
+import { getCloudProviderApiKey, getOllamaConfiguration } from '../ai/providers';
 
 const router = Router();
+router.use((_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+});
 
-function maskApiKey(key?: string): string | undefined {
-  if (!key || typeof key !== 'string') return key;
-  const trimmed = key.trim();
-  if (!trimmed) return trimmed;
-  const last4 = trimmed.length >= 4 ? trimmed.slice(-4) : trimmed;
-  return `••••${last4}`;
+const MASK = '••••••••';
+
+export function maskSettings(settings: AISettings): Partial<AISettings> {
+  const sanitized: Partial<AISettings> = {};
+  const storedKeys = PROVIDER_SECRET_FIELDS.map((field) => settings[field]);
+  for (const field of SETTINGS_FIELDS) {
+    if (field.endsWith('ApiKey')) continue;
+    const value = settings[field];
+    if (value === undefined) continue;
+    Object.assign(sanitized, {
+      [field]: typeof value === 'string' ? redactCredentialText(value, storedKeys) : value,
+    });
+  }
+
+  for (const provider of CLOUD_AI_PROVIDERS) {
+    const key = getCloudProviderApiKey(settings, provider);
+    if (key) sanitized[`${provider}ApiKey`] = MASK;
+    sanitized[`${provider}Configured`] = Boolean(key);
+    sanitized[`${provider}ApiKeyConfigured`] = Boolean(key);
+    sanitized[`${provider}ApiKeyStored`] = Boolean(settings[`${provider}ApiKey`]?.trim());
+  }
+  const ollamaModel = getOllamaConfiguration()?.model;
+  sanitized.ollamaModel = ollamaModel ? redactCredentialText(ollamaModel, storedKeys) : null;
+  return sanitized;
 }
 
-export function maskSettings(settings: AISettings) {
-  const sanitized: any = { ...settings };
-  // Never return ciphertext or keyId fields to callers
-  delete sanitized.gemini_api_key_ciphertext;
-  delete sanitized.openrouter_api_key_ciphertext;
-  delete sanitized.anthropic_api_key_ciphertext;
-  delete sanitized.encryption_key_id;
-  delete sanitized.geminiApiKeyCiphertext;
-  delete sanitized.openrouterApiKeyCiphertext;
-  delete sanitized.anthropicApiKeyCiphertext;
-  delete sanitized.encryptionKeyId;
-  delete sanitized.keyId;
-
-  const geminiConfigured = Boolean(sanitized.geminiApiKey && sanitized.geminiApiKey.trim());
-  const openrouterConfigured = Boolean(sanitized.openrouterApiKey && sanitized.openrouterApiKey.trim());
-  const anthropicConfigured = Boolean(sanitized.anthropicApiKey && sanitized.anthropicApiKey.trim());
-
-  return {
-    ...sanitized,
-    geminiApiKey: maskApiKey(sanitized.geminiApiKey),
-    openrouterApiKey: maskApiKey(sanitized.openrouterApiKey),
-    anthropicApiKey: maskApiKey(sanitized.anthropicApiKey),
-    geminiConfigured,
-    openrouterConfigured,
-    anthropicConfigured,
-    geminiApiKeyConfigured: geminiConfigured,
-    openrouterApiKeyConfigured: openrouterConfigured,
-    anthropicApiKeyConfigured: anthropicConfigured,
-    ollamaModel: getOllamaConfiguration()?.model ?? null,
-  };
-}
-
-function isMaskedKey(val: unknown): boolean {
-  if (typeof val !== 'string') return false;
-  return val.includes('••••') || /^•+/.test(val) || /^\*+/.test(val);
+export function pickSettingsUpdate(body: Partial<AISettings>): Partial<AISettings> {
+  const updates: Partial<AISettings> = {};
+  for (const field of SETTINGS_FIELDS) {
+    const value = body[field];
+    if (value === undefined) continue;
+    const isCredential = field.endsWith('ApiKey');
+    if (isCredential && typeof value === 'string' && isMaskedProviderKey(value)) continue;
+    Object.assign(updates, {
+      [field]: (isCredential || field.endsWith('Model')) && typeof value === 'string' ? value.trim() : value,
+    });
+  }
+  return updates;
 }
 
 // GET /api/settings
@@ -68,34 +70,7 @@ router.put(
   '/',
   validateSettingsBody,
   asyncHandler(async (req: Request, res: Response) => {
-    const updates: Partial<AISettings> = { ...req.body };
-
-    // Ignore masked API keys so real keys are never overwritten by masks
-    if (isMaskedKey(updates.geminiApiKey)) delete updates.geminiApiKey;
-    if (isMaskedKey(updates.openrouterApiKey)) delete updates.openrouterApiKey;
-    if (isMaskedKey(updates.anthropicApiKey)) delete updates.anthropicApiKey;
-
-    // Never accept ciphertext or keyId fields from caller PUT body
-    delete (updates as any).gemini_api_key_ciphertext;
-    delete (updates as any).openrouter_api_key_ciphertext;
-    delete (updates as any).anthropic_api_key_ciphertext;
-    delete (updates as any).encryption_key_id;
-    delete (updates as any).geminiApiKeyCiphertext;
-    delete (updates as any).openrouterApiKeyCiphertext;
-    delete (updates as any).anthropicApiKeyCiphertext;
-    delete (updates as any).encryptionKeyId;
-    delete (updates as any).keyId;
-
-    // The Ollama endpoint and model come from the server environment.
-    delete updates.ollamaModel;
-
-    // Remove synthetic configured flags if passed in body
-    delete updates.geminiConfigured;
-    delete updates.openrouterConfigured;
-    delete updates.anthropicConfigured;
-    delete updates.geminiApiKeyConfigured;
-    delete updates.openrouterApiKeyConfigured;
-    delete updates.anthropicApiKeyConfigured;
+    const updates = pickSettingsUpdate(req.body);
 
     const updated = await db.updateSettings(updates);
 

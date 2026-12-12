@@ -3,6 +3,8 @@ import zlib from 'zlib';
 import { db } from '../db';
 import { asyncHandler } from '../middleware/errorHandler';
 import { redactPii, redactPiiObject } from '../utils/dataRetention';
+import { redactCredentialData } from '../utils/credentialRedaction';
+import { PROVIDER_SECRET_FIELDS } from '../utils/providerSettings';
 
 const router = Router();
 
@@ -100,7 +102,8 @@ function escapeCsvCell(val: string): string {
 router.get(
   '/',
   asyncHandler(async (_req: Request, res: Response) => {
-    const contacts = await db.getContacts();
+    const [contacts, settings] = await Promise.all([db.getContacts(), db.getSettings()]);
+    const storedKeys = PROVIDER_SECRET_FIELDS.map((field) => settings[field]);
 
     const allMessages: Array<{ contactId: string; timestamp: string; sender: string; text: string }> = [];
     const allReports: unknown[] = [];
@@ -120,7 +123,7 @@ router.get(
     }
 
     const csvLines = ['contact_id,timestamp,sender,text'];
-    for (const m of allMessages) {
+    for (const m of redactCredentialData(allMessages, storedKeys)) {
       csvLines.push(
         [
           escapeCsvCell(m.contactId),
@@ -131,7 +134,7 @@ router.get(
       );
     }
 
-    const rawAuditLogs = await db.getAuditLogs(500);
+    const rawAuditLogs = redactCredentialData(await db.getAuditLogs(500), storedKeys);
     const sanitizedAudit = rawAuditLogs.map((log) => ({
       ...log,
       details: redactPii(log.details),
@@ -139,9 +142,9 @@ router.get(
     }));
 
     const zipBuffer = buildZipArchive([
-      { name: 'contacts.json', content: Buffer.from(JSON.stringify(contacts, null, 2), 'utf8') },
+      { name: 'contacts.json', content: Buffer.from(JSON.stringify(redactCredentialData(contacts, storedKeys), null, 2), 'utf8') },
       { name: 'messages.csv', content: Buffer.from(csvLines.join('\n'), 'utf8') },
-      { name: 'reports.json', content: Buffer.from(JSON.stringify(allReports, null, 2), 'utf8') },
+      { name: 'reports.json', content: Buffer.from(JSON.stringify(redactCredentialData(allReports, storedKeys), null, 2), 'utf8') },
       { name: 'audit_summary.json', content: Buffer.from(JSON.stringify(sanitizedAudit, null, 2), 'utf8') },
     ]);
 

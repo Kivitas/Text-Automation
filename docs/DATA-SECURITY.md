@@ -15,7 +15,7 @@ Vibe processes and stores sensitive conversational intelligence, communication h
 | **AI Suggestions** | `suggestions` table / `vibe_db.json` | **Medium** | Drafted AI options, selected responses, heuristics explanations. Ephemeral. |
 | **Memory Facts** | `memory_facts` table / `vibe_db.json` | **High (PII)** | Extracted personal preferences, stories, pet names, schedules, emotional triggers, and boundaries. |
 | **Contact Reports** | `contact_reports` table / `vibe_db.json` | **High** | Aggregated chemistry scores, response latency, emotional narratives, and milestones. |
-| **Third-Party API Keys** | `system_settings` / `vibe_db.json` | **Critical (Secrets)** | API keys for Google Gemini, OpenRouter, Anthropic Claude, and Laya service. |
+| **Third-Party API Keys** | `system_settings` / `vibe_db.json` | **Critical (Secrets)** | API keys for configured AI providers and the Laya service. |
 | **Browser Sessions & Cookies** | `data/browser-profile/` (VPS disk) | **Critical (Auth Session)** | Playwright persistent browser context containing active session cookies, local storage, and session tokens for Instagram Web and WhatsApp Web. |
 | **Audit Logs** | `audit_logs` table / `vibe_db.json` | **Medium** | Forensic ledger of actions (`message_sent`, `approval_granted`, `emergency_stop`) with PII-sanitized message previews. |
 
@@ -29,7 +29,7 @@ Vibe processes and stores sensitive conversational intelligence, communication h
 - **Database Transport Security:** Supabase PostgreSQL connections require SSL/TLS (`sslmode=require`) with verified CA certificates.
 
 ### 2.2 At-Rest Protections
-- **Application-Layer Envelope Encryption (`secretBox.ts`):** All third-party LLM API keys (`gemini_api_key`, `openrouter_api_key`, `anthropic_api_key`) are encrypted at the application layer using **AES-256-GCM** prior to being written to PostgreSQL or `vibe_db.json`.
+- **Application-Layer Envelope Encryption (`secretBox.ts`):** Saved AI provider API keys are encrypted at the application layer using **AES-256-GCM** prior to being written to PostgreSQL or `vibe_db.json`.
 - **Zero-Knowledge from Cloud DB Host:** Even if a database dump or replica is compromised, the attacker cannot read the provider API keys without the VPS-resident `VIBE_DATA_KEY`.
 - **Operating System File System Permissions:** On Linux/Oracle Cloud VPS, `data/` directory and `vibe_db.json` are restricted to POSIX permissions `0600` (read/write by application process owner only), and directories are set to `0700`.
 
@@ -216,106 +216,8 @@ Prior to production deployment, the operator must verify the following settings 
 
 ---
 
-## 9. Orchestrator Integration Steps (Post-Parallel Agent Execution)
+## 9. AI settings and chat data
 
-Because `backend/src/db/` and existing routes are locked during parallel development, the orchestrator should apply the following precise integrations once other agents complete their turns:
+Saved cloud provider keys are encrypted by the backend storage layer with `VIBE_DATA_KEY`. Keep that key available across restarts and backups. Settings returns masked values and configuration status. Provider keys supplied through environment variables remain on the backend host and are used as fallbacks when no saved key is present. Exports omit settings.
 
-### Step 9.1: Integrate `secretBox` in `backend/src/db/localStore.ts`
-1. **Import helpers:**
-   ```ts
-   import { encryptSecret, decryptSecret, isSecretEncrypted } from '../utils/secretBox';
-   ```
-2. **In `loadFromFile()`:**
-   Decrypt API keys if present:
-   ```ts
-   if (parsed.settings) {
-     if (parsed.settings.geminiApiKey) {
-       parsed.settings.geminiApiKey = decryptSecret(parsed.settings.geminiApiKey, { allowPlaintextFallback: true });
-     }
-     if (parsed.settings.openrouterApiKey) {
-       parsed.settings.openrouterApiKey = decryptSecret(parsed.settings.openrouterApiKey, { allowPlaintextFallback: true });
-     }
-     if (parsed.settings.anthropicApiKey) {
-       parsed.settings.anthropicApiKey = decryptSecret(parsed.settings.anthropicApiKey, { allowPlaintextFallback: true });
-     }
-   }
-   ```
-3. **In `saveToFile()`:**
-   Encrypt API keys before serializing to disk:
-   ```ts
-   const serializedSettings = { ...data.settings };
-   if (serializedSettings.geminiApiKey) {
-     serializedSettings.geminiApiKey = encryptSecret(serializedSettings.geminiApiKey);
-   }
-   if (serializedSettings.openrouterApiKey) {
-     serializedSettings.openrouterApiKey = encryptSecret(serializedSettings.openrouterApiKey);
-   }
-   if (serializedSettings.anthropicApiKey) {
-     serializedSettings.anthropicApiKey = encryptSecret(serializedSettings.anthropicApiKey);
-   }
-   ```
-
-### Step 9.2: Integrate `secretBox` in `backend/src/db/supabase.ts`
-1. **Import helpers:**
-   ```ts
-   import { encryptSecret, decryptSecret } from '../utils/secretBox';
-   ```
-2. **In `getSettings()`:**
-   Read ciphertext columns and decrypt:
-   ```ts
-   return {
-     preferredProvider: data.preferred_provider,
-     geminiApiKey: data.gemini_api_key_ciphertext
-       ? decryptSecret(data.gemini_api_key_ciphertext, { allowPlaintextFallback: true })
-       : (data.gemini_api_key_deprecated || ''),
-     openrouterApiKey: data.openrouter_api_key_ciphertext
-       ? decryptSecret(data.openrouter_api_key_ciphertext, { allowPlaintextFallback: true })
-       : (data.openrouter_api_key_deprecated || ''),
-     anthropicApiKey: data.anthropic_api_key_ciphertext
-       ? decryptSecret(data.anthropic_api_key_ciphertext, { allowPlaintextFallback: true })
-       : (data.anthropic_api_key_deprecated || ''),
-     // ... other settings ...
-   };
-   ```
-3. **In `updateSettings()`:**
-   Encrypt keys before upserting into ciphertext columns:
-   ```ts
-   if (updates.geminiApiKey !== undefined) {
-     row.gemini_api_key_ciphertext = encryptSecret(updates.geminiApiKey);
-   }
-   if (updates.openrouterApiKey !== undefined) {
-     row.openrouter_api_key_ciphertext = encryptSecret(updates.openrouterApiKey);
-   }
-   if (updates.anthropicApiKey !== undefined) {
-     row.anthropic_api_key_ciphertext = encryptSecret(updates.anthropicApiKey);
-   }
-   row.encryption_key_id = 'k1';
-   ```
-
-### Step 9.3: Integrate Data Retention in Background Task Runner (`backend/src/automation/retentionWorker.ts`)
-Create a recurring daily retention cleanup job:
-```ts
-import { db } from '../db';
-import { calculateRetentionCutoffsIso } from '../utils/dataRetention';
-import { logger } from '../utils/logger';
-
-export async function runRetentionPurge(): Promise<void> {
-  const cutoffs = calculateRetentionCutoffsIso();
-  logger.info('Starting automated data retention purge', { cutoffs });
-
-  // 1. Purge expired messages older than 180 days
-  // 2. Purge ephemeral suggestions older than 30 days
-  // 3. Purge audit logs older than 365 days
-}
-```
-
-### Step 9.4: Integrate PII Redaction in `backend/src/db/localStore.ts` & `backend/src/db/supabase.ts`
-In `logAuditEvent()`, wrap `details` and `metadata`:
-```ts
-import { redactPii, redactPiiObject, createSanitizedAuditPreview } from '../utils/dataRetention';
-
-// Inside logAuditEvent:
-const sanitizedDetails = redactPii(entry.details);
-const sanitizedMetadata = entry.metadata ? redactPiiObject(entry.metadata) : {};
-const preview = createSanitizedAuditPreview(entry.details, 80);
-```
+AI Chat keeps recent messages and chat-only instructions in frontend memory until reload or New chat. The browser sends the current request and bounded history to the authenticated backend, which forwards them to the selected provider. The backend does not persist AI Chat history. Provider retention and privacy terms apply to submitted text. Selecting Ollama sends requests to the configured Ollama instance.

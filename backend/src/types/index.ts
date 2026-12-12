@@ -3,12 +3,6 @@ import type { Platform } from '../../../shared/types';
 declare module '../../../shared/types' {
   interface AISettings {
     emergencyStop?: boolean;
-    geminiConfigured?: boolean;
-    openrouterConfigured?: boolean;
-    anthropicConfigured?: boolean;
-    geminiApiKeyConfigured?: boolean;
-    openrouterApiKeyConfigured?: boolean;
-    anthropicApiKeyConfigured?: boolean;
   }
 }
 

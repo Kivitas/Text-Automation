@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { aiProviders, isAIProviderConfigured } from '../ai/providers';
+import { AIProviderError, aiProviders, isAIProviderConfigured } from '../ai/providers';
 import type { AISettings, Contact, Message } from '../types';
 
 const settings: AISettings = {
@@ -107,6 +107,11 @@ test('Ollama supplies drafts and falls back to built-in suggestions without call
   assert(payload && typeof payload === 'object' && 'model' in payload);
   assert.equal(payload.model, 'qwen3.5:4b');
 
+  const chat = await aiProviders.chat('ollama', [{ role: 'user', content: 'Draft a reply.' }], settings);
+  assert.equal(chat.provider, 'ollama');
+  assert.equal(chat.model, 'qwen3.5:4b');
+  assert(payload && typeof payload === 'object' && !('format' in payload));
+
   fail = true;
   const fallback = await suggestionEngine.generate(message, [], contact, [], [], settings, true);
   assert.equal(fallback.generatedBy, 'heuristics');
@@ -114,6 +119,9 @@ test('Ollama supplies drafts and falls back to built-in suggestions without call
 
   delete process.env.OLLAMA_MODEL;
   assert.equal(isAIProviderConfigured(settings), false);
-  await assert.rejects(aiProviders.generateSuggestions('Draft a reply.', settings), /Ollama is not configured/);
-  assert.deepEqual(requestedUrls, [origin + '/api/chat', origin + '/api/chat']);
+  await assert.rejects(
+    aiProviders.generateSuggestions('Draft a reply.', settings),
+    (error) => error instanceof AIProviderError && error.status === 422,
+  );
+  assert.deepEqual(requestedUrls, Array(3).fill(origin + '/api/chat'));
 });

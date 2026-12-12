@@ -41,7 +41,7 @@ Optimized for deployment on **Cloudflare Workers** and responsive on both mobile
 
 6. **Settings & BYOK (Bring Your Own Key)**:
    - Supabase connection settings with instant status verification.
-   - BYOK Support for **Google Gemini (Free tier)**, OpenRouter (Llama 3.3 Free), Anthropic (Claude 3.5 Sonnet), or Heuristics-only.
+   - BYOK support for Gemini, OpenRouter, Anthropic, Mistral, Qwen, DeepSeek and OpenAI, plus Ollama and heuristics-only mode. Choose a provider and model in Settings.
    - Strict Non-Explicit Flirtiness guardrails enforced.
    - Anti-ban delay jitter ranges and Quiet Hours blackout (23:30 - 08:30).
 

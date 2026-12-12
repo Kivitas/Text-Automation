@@ -6,11 +6,17 @@ import {
   HeuristicRule, 
   MemoryFact, 
   ContactReport, 
-  AISettings, 
+  AIProvider,
+  AISettings,
+  ChatMessage,
+  ChatResponse,
+  CHAT_LIMITS,
+  AI_PROVIDERS,
   SuggestionOption 
 } from '../types';
 import { generateDynamicPersonalityReplies } from './personalities';
 import { analyzeLayaDecisionMatrix } from './layaEngine';
+import { HOSTED_PROVIDERS, type ProviderKeyField } from './aiProviders';
 
 // Config storage keys
 const STORAGE_KEYS = {
@@ -27,7 +33,7 @@ const STORAGE_KEYS = {
   REPORTS: 'vibe_reports',
 };
 
-// Migrate on load: permanently purge any provider API keys that may have been saved in browser localStorage
+// Purge provider credentials from browser storage left by earlier versions.
 export function migrateLocalStorageKeys(): void {
   try {
     if (typeof localStorage === 'undefined') return;
@@ -35,34 +41,25 @@ export function migrateLocalStorageKeys(): void {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') {
-        let changed = false;
-        if ('geminiApiKey' in parsed) {
-          delete parsed.geminiApiKey;
-          changed = true;
-        }
-        if ('openrouterApiKey' in parsed) {
-          delete parsed.openrouterApiKey;
-          changed = true;
-        }
-        if ('anthropicApiKey' in parsed) {
-          delete parsed.anthropicApiKey;
-          changed = true;
-        }
-        if (changed) {
-          localStorage.setItem(STORAGE_KEYS.AI_SETTINGS, JSON.stringify(parsed));
+        const keys = HOSTED_PROVIDERS.map(({ keyField }) => keyField);
+        if (keys.some((key) => key in parsed)) {
+          localStorage.setItem(STORAGE_KEYS.AI_SETTINGS, JSON.stringify(omitProviderKeys(parsed)));
         }
       }
     }
-    // Also clean up legacy standalone keys if present
-    localStorage.removeItem('geminiApiKey');
-    localStorage.removeItem('openrouterApiKey');
-    localStorage.removeItem('anthropicApiKey');
-    localStorage.removeItem('vibe_gemini_api_key');
-    localStorage.removeItem('vibe_openrouter_api_key');
-    localStorage.removeItem('vibe_anthropic_api_key');
+    for (const { id, keyField } of HOSTED_PROVIDERS) {
+      localStorage.removeItem(keyField);
+      localStorage.removeItem(`vibe_${id}_api_key`);
+    }
   } catch {
-    // Migration resilience
+    // Storage access restricted or legacy data unreadable.
   }
+}
+
+export function omitProviderKeys(settings: AISettings): Omit<AISettings, ProviderKeyField> {
+  const clean = { ...settings };
+  for (const { keyField } of HOSTED_PROVIDERS) delete clean[keyField];
+  return clean;
 }
 
 // Run key migration on module load
@@ -340,19 +337,15 @@ class DataStore {
       minDelaySeconds: 180,
       maxDelaySeconds: 420,
     });
-    // Provider API keys are never stored locally or returned from local storage
-    delete settings.geminiApiKey;
-    delete settings.openrouterApiKey;
-    delete settings.anthropicApiKey;
-    return settings;
+    const clean = omitProviderKeys(settings);
+    delete clean.customInstructions;
+    return clean;
   }
 
   saveAISettings(settings: AISettings): void {
-    const copy = { ...settings };
-    delete copy.geminiApiKey;
-    delete copy.openrouterApiKey;
-    delete copy.anthropicApiKey;
-    this.setStorage(STORAGE_KEYS.AI_SETTINGS, copy);
+    const clean = omitProviderKeys(settings);
+    delete clean.customInstructions;
+    this.setStorage(STORAGE_KEYS.AI_SETTINGS, clean);
   }
 }
 
@@ -673,55 +666,86 @@ export async function apiGenerateCopilotSuggestions(
   return suggestion;
 }
 
-// --- Settings API (Server-Managed BYOK AI Keys) ---
-export async function apiFetchSettings(): Promise<AISettings | null> {
-  const vpsUrl = getVpsEndpoint();
-  try {
-    const res = await fetch(`${vpsUrl}/api/settings`, {
-      headers: getAuthHeaders(),
-    });
-    if (res.ok) {
-      const json = await res.json();
-      if (json.success && json.data) {
-        return json.data;
-      }
-    } else {
-      console.warn(`Failed to fetch settings from backend (${res.status}): ${res.statusText}`);
-    }
-  } catch (err) {
-    console.warn('Backend settings unreachable, using local fallback:', err);
+// --- Authenticated Chat and Settings API ---
+export function recentChatMessages(messages: readonly ChatMessage[]): ChatMessage[] {
+  const recent: ChatMessage[] = [];
+  let remaining: number = CHAT_LIMITS.historyCharacters;
+  for (const message of messages.slice(-CHAT_LIMITS.messages).reverse()) {
+    const content = message.content.slice(0, CHAT_LIMITS.messageCharacters);
+    if (content.length > remaining) break;
+    recent.unshift({ role: message.role, content });
+    remaining -= content.length;
   }
-  return null;
+  if (recent[0]?.role === 'assistant') recent.shift();
+  return recent;
 }
 
-export async function apiSaveSettings(settings: Partial<AISettings>): Promise<AISettings | null> {
-  const vpsUrl = getVpsEndpoint();
-  const updates: Partial<AISettings> = { ...settings };
-
-  // Never send back masked values to the backend
-  if (isMaskedKey(updates.geminiApiKey)) delete updates.geminiApiKey;
-  if (isMaskedKey(updates.openrouterApiKey)) delete updates.openrouterApiKey;
-  if (isMaskedKey(updates.anthropicApiKey)) delete updates.anthropicApiKey;
-
-  // Save non-sensitive settings locally for offline fallback
-  localStore.saveAISettings(settings as AISettings);
-
-  const res = await fetch(`${vpsUrl}/api/settings`, {
-    method: 'PUT',
-    headers: getAuthHeaders(),
-    body: JSON.stringify(updates),
+export async function apiChat(
+  messages: readonly ChatMessage[],
+  provider: AIProvider | undefined,
+  customInstructions: string,
+  signal: AbortSignal,
+): Promise<ChatResponse> {
+  const timeout = AbortSignal.timeout(95000);
+  const result = await backendRequest<ChatResponse>('/api/chat', {
+    redirect: 'error',
+    method: 'POST',
+    body: JSON.stringify({
+      messages: recentChatMessages(messages),
+      provider,
+      customInstructions: customInstructions.trim() || undefined,
+    }),
+    signal: AbortSignal.any([signal, timeout]),
   });
+  if (result.ok && typeof result.data?.text === 'string' && result.data.text.trim() &&
+    AI_PROVIDERS.includes(result.data.provider) && typeof result.data.model === 'string') {
+    return result.data;
+  }
+  if (result.status === 401 || result.status === 403) throw new Error('Check the Backend API key in Settings.');
+  if (result.status === 422) throw new Error('Choose a configured AI provider or update your provider in Settings.');
+  if (result.status === 429) throw new Error('Chat is rate limited. Wait a moment and try again.');
+  if (result.status === 504 || timeout.aborted) throw new Error('The AI provider took too long to respond. Try again.');
+  if (result.status === 502) throw new Error('The AI provider could not respond. Check its configuration or choose another provider.');
+  throw new Error('Chat is unavailable. Check your VPS connection in Settings.');
+}
 
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(`Failed to save settings on backend (${res.status}): ${errText || res.statusText}`);
+export type ServerAISettings = AISettings & Partial<Record<
+  `${AIProvider}Configured` | `${AIProvider}ApiKeyConfigured` | `${AIProvider}ApiKeyStored`,
+  boolean
+>>;
+
+export function isProviderConfigured(settings: ServerAISettings, provider: AIProvider): boolean {
+  const fields = HOSTED_PROVIDERS.find(({ id }) => id === provider);
+  return settings[`${provider}Configured`] ?? settings[`${provider}ApiKeyConfigured`] ??
+    (fields ? isMaskedKey(settings[fields.keyField]) : Boolean(settings.ollamaModel));
+}
+
+export async function apiFetchSettings(signal?: AbortSignal): Promise<ServerAISettings | null> {
+  const result = await backendRequest<ServerAISettings>('/api/settings', { signal, redirect: 'error' });
+  return result.ok ? result.data ?? null : null;
+}
+
+export async function apiSaveSettings(settings: Partial<AISettings>): Promise<ServerAISettings> {
+  const updates = { ...settings };
+  for (const { keyField } of HOSTED_PROVIDERS) {
+    if (isMaskedKey(updates[keyField])) delete updates[keyField];
   }
 
-  const json = await res.json();
-  if (json.success && json.data) {
-    return json.data;
+  localStore.saveAISettings({ ...localStore.getAISettings(), ...updates });
+  const result = await backendRequest<ServerAISettings>('/api/settings', {
+    redirect: 'error',
+    method: 'PUT',
+    body: JSON.stringify(updates),
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!result.ok && (result.status === 401 || result.status === 403)) {
+    throw new Error('The VPS rejected the Backend API key. Check your connection settings.');
   }
-  return null;
+  if (!result.ok && result.status === 400) {
+    throw new Error('The VPS rejected these settings. Check the model names and field lengths.');
+  }
+  if (!result.ok || !result.data) throw new Error('The VPS did not confirm the update. Check its connection and try again.');
+  return result.data;
 }
 
 // --- Heuristics API ---

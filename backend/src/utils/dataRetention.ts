@@ -1,3 +1,5 @@
+import { isCredentialField, redactCredentialText } from './credentialRedaction';
+
 /**
  * Data Retention & PII Sanitization Engine
  *
@@ -198,9 +200,6 @@ const HANDLE_REGEX = /(?<=^|[\s,;:(])@[a-zA-Z0-9_]{2,30}\b/g;
 // Web links to profiles (instagram.com, t.me, wa.me, etc.)
 const PROFILE_URL_REGEX = /\b(?:https?:\/\/)?(?:www\.)?(?:instagram\.com\/|t\.me\/|wa\.me\/|twitter\.com\/|x\.com\/)[a-zA-Z0-9_.]+\b/gi;
 
-// Sensitive tokens & API keys (e.g., Bearer tokens, OpenAI/Anthropic/Gemini keys)
-const TOKEN_REGEX = /\b(?:sk-[a-zA-Z0-9_-]{15,}|AIzaSy[a-zA-Z0-9_-]{33}|Bearer\s+[a-zA-Z0-9._-]{20,})\b/gi;
-
 /**
  * Redacts Personally Identifiable Information (phone numbers, emails, handles, tokens)
  * from a raw text string, replacing matches with sanitized placeholders.
@@ -210,8 +209,7 @@ export function redactPii(text: string): string {
     return text;
   }
 
-  return text
-    .replace(TOKEN_REGEX, '[REDACTED_SECRET]')
+  return redactCredentialText(text)
     .replace(EMAIL_REGEX, '[REDACTED_EMAIL]')
     .replace(PROFILE_URL_REGEX, '[REDACTED_LINK]')
     .replace(HANDLE_REGEX, '@[REDACTED_HANDLE]')
@@ -246,7 +244,7 @@ export function redactPiiObject<T>(input: T): T {
     const sanitized: Record<string, any> = {};
     for (const [key, value] of Object.entries(input)) {
       // Redact completely if key itself indicates an auth secret or credential
-      if (/^(password|secret|token|api_?key|auth|bearer|cookie|private_?key)$/i.test(key)) {
+      if (isCredentialField(key)) {
         sanitized[key] = '[REDACTED_SECRET]';
       } else {
         sanitized[key] = redactPiiObject(value);

@@ -135,3 +135,23 @@ test('StructuredLogger emits redacted JSON entries without leaking secrets', () 
     console.log = originalLog;
   }
 });
+
+test('provider settings and authorization data stay out of logs', (t) => {
+  const original = process.env.MISTRAL_API_KEY;
+  process.env.MISTRAL_API_KEY = 'fixture-environment-key';
+  t.after(() => {
+    if (original === undefined) delete process.env.MISTRAL_API_KEY;
+    else process.env.MISTRAL_API_KEY = original;
+  });
+
+  const cleaned = sanitizeData({
+    mistralApiKey: 'fixture-mistral-key',
+    qwen_api_key_ciphertext: 'fixture-ciphertext',
+    deepseekApiKeyConfigured: true,
+    nested: [{ openaiApiKey: 'fixture-openai-key' }],
+    message: 'Connection failed with fixture-environment-key; x-api-key: fixture-api-header',
+  });
+  const serialized = JSON.stringify(cleaned);
+  assert.doesNotMatch(serialized, /fixture-/);
+  assert.match(serialized, /"deepseekApiKeyConfigured":true/);
+});

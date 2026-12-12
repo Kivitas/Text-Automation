@@ -1,4 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
+import { AI_PROVIDERS, CHAT_LIMITS } from '../../../shared/types';
+import { isMaskedProviderKey, PROVIDER_MODEL_FIELDS, PROVIDER_SECRET_FIELDS } from '../utils/providerSettings';
 
 export const ALLOWED_PLATFORMS = ['instagram', 'whatsapp', 'discord', 'telegram', 'custom'] as const;
 export type AllowedPlatform = (typeof ALLOWED_PLATFORMS)[number];
@@ -507,7 +509,7 @@ export function validateRuleBody(req: Request, res: Response, next: NextFunction
  * Validates settings update payloads (PUT /api/settings).
  */
 export function validateSettingsBody(req: Request, res: Response, next: NextFunction): void {
-  if (!req.body || typeof req.body !== 'object') {
+  if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
     res.status(400).json({ success: false, error: 'Request body must be a JSON object' });
     return;
   }
@@ -515,7 +517,7 @@ export function validateSettingsBody(req: Request, res: Response, next: NextFunc
   const { preferredProvider, filterExplicit, minDelaySeconds, maxDelaySeconds, emergencyStop, layaEndpointUrl } = req.body;
 
   if (preferredProvider !== undefined) {
-    const validProviders = ['gemini', 'openrouter', 'anthropic', 'ollama', 'heuristics_only'];
+    const validProviders = [...AI_PROVIDERS, 'heuristics_only'];
     if (!validProviders.includes(preferredProvider)) {
       res.status(400).json({
         success: false,
@@ -523,6 +525,33 @@ export function validateSettingsBody(req: Request, res: Response, next: NextFunc
       });
       return;
     }
+  }
+
+  for (const field of PROVIDER_SECRET_FIELDS) {
+    const value: unknown = req.body[field];
+    if (value === undefined) continue;
+    if (typeof value !== 'string' || value.length > 1024 ||
+        (!isMaskedProviderKey(value) && !/^[!-~]*$/.test(value.trim()))) {
+      res.status(400).json({ success: false, error: `${field} must be a single-line API key or an empty string` });
+      return;
+    }
+  }
+
+  for (const field of PROVIDER_MODEL_FIELDS) {
+    const value: unknown = req.body[field];
+    if (value === undefined) continue;
+    const model = typeof value === 'string' ? value.trim() : null;
+    if (model === null || (model && (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/.test(model) ||
+        model.split('/').includes('..')))) {
+      res.status(400).json({ success: false, error: `${field} must be a valid model ID or an empty string` });
+      return;
+    }
+  }
+
+  const instructions: unknown = req.body.customInstructions;
+  if (instructions !== undefined && (typeof instructions !== 'string' || instructions.length > CHAT_LIMITS.instructionsCharacters)) {
+    res.status(400).json({ success: false, error: `customInstructions must be a string of at most ${CHAT_LIMITS.instructionsCharacters} characters` });
+    return;
   }
 
   if (filterExplicit !== undefined && typeof filterExplicit !== 'boolean') {

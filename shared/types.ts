@@ -274,6 +274,38 @@ export interface SuggestionOption {
   strategyUsed?: ResponseStrategy;
 }
 
+export const CLOUD_AI_PROVIDERS = [
+  'gemini', 'openrouter', 'anthropic', 'mistral', 'qwen', 'deepseek', 'openai',
+] as const;
+export const AI_PROVIDERS = [...CLOUD_AI_PROVIDERS, 'ollama'] as const;
+
+export type AIProvider = typeof AI_PROVIDERS[number];
+export type CloudAIProvider = typeof CLOUD_AI_PROVIDERS[number];
+
+export const CHAT_LIMITS = {
+  messages: 24,
+  messageCharacters: 4000,
+  historyCharacters: 16000,
+  instructionsCharacters: 2000,
+} as const;
+
+export interface ChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface ChatRequest {
+  provider?: AIProvider;
+  messages: ChatMessage[];
+  customInstructions?: string;
+}
+
+export interface ChatResponse {
+  text: string;
+  provider: AIProvider;
+  model: string;
+}
+
 export interface Suggestion {
   id: string;
   contactId: string;
@@ -282,7 +314,7 @@ export interface Suggestion {
   layaAnalysis?: LayaDecisionMatrix;
   chosenOptionIndex?: number;
   editedFinalText?: string;
-  generatedBy: 'heuristics' | 'laya' | 'gemini' | 'openrouter' | 'anthropic' | 'ollama';
+  generatedBy: 'heuristics' | 'laya' | AIProvider;
   createdAt: string;
 }
 
@@ -353,8 +385,13 @@ export interface AuditLogEntry {
   createdAt?: string;
 }
 
-export interface AISettings {
-  preferredProvider: 'gemini' | 'openrouter' | 'anthropic' | 'ollama' | 'heuristics_only';
+type AIProviderCredentialStatus = Partial<Record<
+  `${CloudAIProvider}Configured` | `${CloudAIProvider}ApiKeyConfigured` | `${CloudAIProvider}ApiKeyStored`,
+  boolean
+>>;
+
+export interface AISettings extends AIProviderCredentialStatus {
+  preferredProvider: AIProvider | 'heuristics_only';
   ollamaModel?: string | null; // Read-only model configured on the VPS
   geminiApiKey?: string;
   geminiModel?: string;
@@ -363,6 +400,15 @@ export interface AISettings {
   openrouterModel?: string;
   anthropicApiKey?: string;
   anthropicModel?: string;
+  mistralApiKey?: string;
+  mistralModel?: string;
+  qwenApiKey?: string;
+  qwenModel?: string;
+  deepseekApiKey?: string;
+  deepseekModel?: string;
+  openaiApiKey?: string;
+  openaiModel?: string;
+  customInstructions?: string;
   layaEndpointUrl?: string; // Optional Laya Python microservice or HF endpoint
   filterExplicit: boolean;  // Toggleable: false allows 18+ / explicit spicy mode
   quietHoursStart: string;  // e.g. "23:30"

@@ -79,7 +79,7 @@ Build and deploy using `npm ci`, `npm run build`, and `npm run deploy` from `fro
 
 ## 2. Content Security Policy (CSP) Audit & Hardening
 
-The CSP configured in `frontend/public/_headers` has been audited against all network endpoints and assets requested by `frontend/src`:
+The base policy is configured in `frontend/public/_headers`. The build adds the `VITE_BACKEND_URL` HTTP and WebSocket origins. This example shows a build with `https://api.yourdomain.com`:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://generativelanguage.googleapis.com https://openrouter.ai https://api.yourdomain.com wss://api.yourdomain.com http://localhost:3001 ws://localhost:3001 http://127.0.0.1:3001 ws://127.0.0.1:3001; upgrade-insecure-requests;
@@ -105,9 +105,9 @@ Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'
 To prevent arbitrary data exfiltration, `connect-src` is restricted to:
 - `'self'`: Cloudflare Workers assets and local relative endpoints.
 - `https://*.supabase.co` & `wss://*.supabase.co`: Supabase REST API and Realtime WebSocket subscription channels.
-- `https://generativelanguage.googleapis.com`: Direct Gemini API calls (see finding in Section 9).
-- `https://openrouter.ai`: Direct OpenRouter API calls.
-- `https://api.yourdomain.com` & `wss://api.yourdomain.com`: **Production placeholder** for your Cloudflare Tunnel hostname. Replace `api.yourdomain.com` with your exact backend domain.
+- `https://generativelanguage.googleapis.com`: Allowed by the static policy. AI calls use the backend.
+- `https://openrouter.ai`: Allowed by the static policy. AI calls use the backend.
+- `https://api.yourdomain.com` & `wss://api.yourdomain.com`: An example Cloudflare Tunnel hostname. Set `VITE_BACKEND_URL` to your backend HTTPS origin when building so the generated headers include it.
 - `http://localhost:3001` / `ws://localhost:3001` / `http://127.0.0.1:3001` / `ws://127.0.0.1:3001`: Allowed for local test suites and hybrid local development.
 
 ---
@@ -289,7 +289,7 @@ Configure these environment secrets and variables in GitHub:
 - `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` secrets. Scope the token to Workers Scripts Edit for the target account.
 - `VITE_BACKEND_URL` variable with the HTTPS backend origin. Optional `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` variables are public client settings.
 
-For an existing Supabase deployment, apply outstanding database migrations in order, including `20261107000006_queue_mirror.sql` and `20261107000007_delivery_uncertain.sql`, before starting the updated backend on the VPS. Follow the [database guide](../../database/README.md). The backend, Chromium browser, and optional Laya service continue running on the VPS.
+For an existing Supabase deployment, apply outstanding database migrations in order, including `20261107000006_queue_mirror.sql`, `20261107000007_delivery_uncertain.sql`, and `20261107000008_ai_provider_settings.sql` before starting the updated backend on the VPS. Follow the [database guide](../../database/README.md). The backend, Chromium browser, and optional Laya service continue running on the VPS.
 
 After deploying the Worker, add its exact origin to the backend `ALLOWED_ORIGINS`, verify API and WebSocket connectivity, and then move an existing custom domain if desired. An existing Pages project requires its own removal after the migration has been verified.
 
@@ -304,45 +304,6 @@ Any variable prefixed with `VITE_` in Vite projects is **statically replaced at 
 
 ---
 
-### Audit Findings Requiring Code Changes (Action Items for Frontend Owner)
+### AI credentials and chat
 
-> [!WARNING]
-> The following security issues were identified in `frontend/src` during this audit. In accordance with task boundaries, these files were not modified and require remediation by the frontend owner:
-
-#### Finding 1: Direct Gemini API Calls from Client-Side Code Exposing API Keys
-- **Location**: `frontend/src/lib/supabase.ts` (lines 602–639)
-- **Issue**: The frontend directly calls the Google Gemini REST API from the browser:
-  ```typescript
-  const geminiRes = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${settings.geminiApiKey}`,
-    ...
-  );
-  ```
-  Passing the Gemini API key in the URL query string exposes the user's secret key in browser history, proxy logs, and network inspectors. Furthermore, storing provider API keys in browser `localStorage` leaves them susceptible to XSS extraction.
-- **Recommended Remediation**:
-  Route all AI copilot requests through the backend service (`vibe-backend:3001` e.g., `/api/suggest/generate`). The backend should maintain provider API keys securely in server environment variables and apply rate limits.
-
-#### Finding 2: `VITE_VIBE_API_KEY` Fallback in Frontend Bundle
-- **Location**: `frontend/src/lib/supabase.ts` (line 42)
-- **Issue**:
-  ```typescript
-  export function getBackendApiKey(): string {
-    return localStorage.getItem(STORAGE_KEYS.BACKEND_API_KEY) || import.meta.env.VITE_VIBE_API_KEY || '';
-  }
-  ```
-  Referencing `import.meta.env.VITE_VIBE_API_KEY` encourages developers to define `VITE_VIBE_API_KEY` in frontend `.env` files. If set during build time, the master backend authentication key will be baked directly into the public distribution bundle!
-- **Recommended Remediation**:
-  Remove `import.meta.env.VITE_VIBE_API_KEY`. If client-side API key configuration is required for private self-hosted setups, rely solely on explicit user input stored locally or, preferably, session cookie authentication via Cloudflare Access.
-
-#### Finding 3: WebSocket Query String Token Transmission
-- **Location**: `frontend/src/components/RemoteBrowserDrawer.tsx` (lines 66–69)
-- **Issue**:
-  ```typescript
-  const vpsWsUrl = (() => {
-    const baseWs = vpsHttpUrl.replace(/^http/, 'ws') + '/ws';
-    return apiKey ? `${baseWs}?token=${encodeURIComponent(apiKey)}` : baseWs;
-  })();
-  ```
-  The master `VIBE_API_KEY` is sent as a plaintext URL query parameter `?token=...` over WebSocket.
-- **Recommended Remediation**:
-  Adopt Cloudflare Access cookie authentication for `/ws` and implement the 60-second single-use ticket exchange pattern described in Section 6.
+Enter provider credentials in Settings or configure them in the VPS backend environment. Provider keys must not be added to Worker build variables. The browser sends AI Chat requests to the authenticated backend, which forwards prompts and conversation history to the selected provider. Recent chat history stays in frontend memory until a page reload or New chat. The backend does not persist AI Chat history. Cloud providers process the text they receive under their own policies. Ollama keeps inference on its configured instance.

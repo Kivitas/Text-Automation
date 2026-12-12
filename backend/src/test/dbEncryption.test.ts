@@ -5,8 +5,10 @@ import os from 'os';
 import path from 'path';
 import crypto from 'node:crypto';
 import { LocalStore } from '../db/localStore';
+import { SupabaseStore } from '../db/supabase';
+import { CLOUD_AI_PROVIDERS } from '../../../shared/types';
 import { secretBox } from '../utils/secretBox';
-import { maskSettings } from '../routes/settings';
+import { maskSettings, pickSettingsUpdate } from '../routes/settings';
 import { runRetentionPurge, startRetentionWorker, stopRetentionWorker } from '../utils/retentionWorker';
 import { AISettings } from '../types';
 
@@ -23,6 +25,7 @@ test.describe('Database Encryption, Cascades, and Retention Policies', () => {
     process.env.VIBE_DATA_DIR = testDataDir;
     process.env.VIBE_DATA_KEY = base64Key;
     process.env.VIBE_DATA_KEY_ID = 'k1';
+    for (const provider of CLOUD_AI_PROVIDERS) delete process.env[`${provider.toUpperCase()}_API_KEY`];
     secretBox.initializeFromEnv();
   });
 
@@ -89,6 +92,8 @@ test.describe('Database Encryption, Cascades, and Retention Policies', () => {
       settings: {
         preferredProvider: 'gemini',
         geminiApiKey: legacyPlaintextGemini,
+        geminiModel: 'gemini-1.5-flash',
+        anthropicModel: 'claude-opus-4-5',
         openrouterApiKey: legacyPlaintextOpenRouter,
       },
     };
@@ -99,6 +104,8 @@ test.describe('Database Encryption, Cascades, and Retention Policies', () => {
     const loadedSettings = await store.getSettings();
     assert.equal(loadedSettings.geminiApiKey, legacyPlaintextGemini);
     assert.equal(loadedSettings.openrouterApiKey, legacyPlaintextOpenRouter);
+    assert.equal(loadedSettings.geminiModel, undefined);
+    assert.equal(loadedSettings.anthropicModel, 'claude-opus-4-5');
 
     // Trigger persist
     await store.updateSettings({ timezone: 'UTC' });
@@ -134,8 +141,8 @@ test.describe('Database Encryption, Cascades, and Retention Policies', () => {
     const masked = maskSettings(rawSettings);
 
     // Masked format checks
-    assert.equal(masked.geminiApiKey, '••••4321');
-    assert.equal(masked.openrouterApiKey, '••••5678');
+    assert.equal(masked.geminiApiKey, '••••••••');
+    assert.equal(masked.openrouterApiKey, '••••••••');
     assert.equal(masked.geminiConfigured, true);
     assert.equal(masked.openrouterConfigured, true);
     assert.equal(masked.anthropicConfigured, false);
@@ -162,20 +169,105 @@ test.describe('Database Encryption, Cascades, and Retention Policies', () => {
       encryption_key_id: 'injected_id',
     };
 
-    // Simulate route PUT handler sanitation logic
-    const updates: Partial<AISettings> = { ...putBody };
-    if (typeof updates.geminiApiKey === 'string' && updates.geminiApiKey.includes('••••')) {
-      delete updates.geminiApiKey;
-    }
-    delete (updates as any).gemini_api_key_ciphertext;
-    delete (updates as any).encryption_key_id;
-
-    await store.updateSettings(updates);
+    await store.updateSettings(pickSettingsUpdate(putBody));
 
     const saved = await store.getSettings();
     assert.equal(saved.geminiApiKey, 'real-gemini-secret-0001', 'Masked key must not overwrite real key');
     assert.equal(saved.timezone, 'Europe/London');
     assert.equal((saved as any).gemini_api_key_ciphertext, undefined);
+  });
+
+  test('new provider keys stay encrypted with independent preserve and clear operations', async () => {
+    const store = new LocalStore(testDbPath);
+    const credentials = {
+      mistralApiKey: 'fixture-mistral-key',
+      qwenApiKey: 'fixture-qwen-key',
+      deepseekApiKey: 'fixture-deepseek-key',
+      openaiApiKey: 'fixture-openai-key',
+    };
+    await store.updateSettings({
+      ...credentials,
+      mistralModel: 'mistral-small-latest',
+      qwenModel: 'qwen-plus',
+      customInstructions: 'Keep replies brief.',
+    });
+
+    const encrypted = JSON.parse(fs.readFileSync(testDbPath, 'utf8')).settings;
+    for (const [field, key] of Object.entries(credentials)) {
+      assert.notEqual(encrypted[field], key);
+      assert.ok(secretBox.isEncrypted(encrypted[field]));
+    }
+
+    const oldEcho = { ...maskSettings(await store.getSettings()), qwenApiKey: '   ' };
+    await store.updateSettings(pickSettingsUpdate(oldEcho));
+    const reloaded = await new LocalStore(testDbPath).getSettings();
+    assert.equal(reloaded.qwenApiKey, '');
+    assert.equal(reloaded.customInstructions, 'Keep replies brief.');
+    assert.equal(reloaded.qwenModel, 'qwen-plus');
+    assert.equal(reloaded.mistralApiKey, credentials.mistralApiKey);
+    assert.equal(reloaded.deepseekApiKey, credentials.deepseekApiKey);
+    assert.equal(reloaded.openaiApiKey, credentials.openaiApiKey);
+
+    process.env.QWEN_API_KEY = 'fixture-qwen-env';
+    process.env.OPENAI_API_KEY = 'fixture-openai-env';
+    const result = maskSettings(reloaded);
+    assert.equal(result.qwenConfigured, true);
+    assert.equal(result.qwenApiKeyConfigured, true);
+    assert.equal(result.qwenApiKeyStored, false);
+    assert.equal(result.openaiApiKeyStored, true);
+    assert.equal(result.qwenApiKey, '••••••••');
+    assert.equal(result.openaiApiKey, '••••••••');
+    assert.doesNotMatch(JSON.stringify(result), /fixture-.*-(?:key|env)/);
+  });
+
+  test('refuses a plaintext credential save when no encryption key is configured', async () => {
+    const store = new LocalStore(testDbPath);
+    const initial = fs.readFileSync(testDbPath, 'utf8');
+    secretBox.reset();
+
+    await assert.rejects(store.updateSettings({ mistralApiKey: 'fixture-mistral-key' }), /VIBE_DATA_KEY/);
+    assert.equal((await store.getSettings()).mistralApiKey, undefined);
+    assert.equal(fs.readFileSync(testDbPath, 'utf8'), initial);
+  });
+
+  test('Supabase writes encrypted independent provider columns and does not resurrect cleared legacy keys', async () => {
+    const store = new SupabaseStore('https://example.test', 'fixture-service-role-key');
+    let saved: Record<string, unknown> = {
+      preferred_provider: 'gemini',
+      gemini_api_key_ciphertext: '',
+      gemini_api_key_deprecated: 'fixture-legacy-gemini',
+      qwen_api_key_ciphertext: secretBox.encrypt('fixture-other-qwen'),
+    };
+    const writes: Record<string, unknown>[] = [];
+
+    const query = {
+      upsert: (value: Record<string, unknown>) => {
+        writes.push(value);
+        saved = { ...saved, ...value };
+        return query;
+      },
+      eq: () => query,
+      select: () => query,
+      single: async () => ({ data: saved, error: null }),
+    };
+    Object.defineProperty(store, 'client', { value: { from: () => query } });
+    assert.equal((await store.getSettings()).geminiApiKey, 'fixture-legacy-gemini');
+
+    const result = await store.updateSettings({
+      geminiApiKey: '',
+      mistralApiKey: 'fixture-mistral',
+      mistralModel: 'mistral-small-latest',
+      customInstructions: 'Be brief.',
+    });
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].gemini_api_key_ciphertext, null);
+    assert.equal(writes[0].qwen_api_key_ciphertext, undefined);
+    assert.ok(secretBox.isEncrypted(writes[0].mistral_api_key_ciphertext));
+    assert.equal(result.geminiApiKey, '');
+    assert.equal(result.mistralApiKey, 'fixture-mistral');
+    assert.equal(result.qwenApiKey, 'fixture-other-qwen');
+    assert.equal(result.mistralModel, 'mistral-small-latest');
+    assert.equal(result.customInstructions, 'Be brief.');
   });
 
   test('deleteContact cascade: purges messages, suggestions, facts, reports, audit logs, and queue', async () => {

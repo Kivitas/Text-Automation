@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { AISettings } from '../types';
+import React, { useState, useEffect, useRef } from 'react';
+import { AI_PROVIDERS, CHAT_LIMITS, type AIProvider, type AISettings } from '../types';
 import { 
   Settings, 
   Database, 
@@ -10,7 +10,6 @@ import {
   Eye, 
   EyeOff, 
   RefreshCw,
-  ExternalLink,
   Sparkles,
   Flame,
   Lock,
@@ -25,16 +24,31 @@ import {
   isRememberApiKeyEnabled,
   isMaskedKey,
   apiFetchSettings,
-  apiSaveSettings
+  apiSaveSettings,
+  getVpsEndpoint,
+  isProviderConfigured,
+  omitProviderKeys,
+  type ServerAISettings,
 } from '../lib/supabase';
 
-const providers: { id: AISettings['preferredProvider']; label: string; description: string }[] = [
-  { id: 'gemini', label: 'Google Gemini', description: 'Google API' },
-  { id: 'openrouter', label: 'OpenRouter', description: 'Hosted model selection' },
-  { id: 'anthropic', label: 'Anthropic', description: 'Claude API' },
-  { id: 'ollama', label: 'Ollama', description: 'Local model on your VPS' },
-  { id: 'heuristics_only', label: 'Heuristics Only', description: 'Built-in rules' },
-];
+import { HOSTED_PROVIDERS, PROVIDER_LABELS, type ProviderKeyField } from '../lib/aiProviders';
+
+function readProviderSettings(settings: ServerAISettings) {
+  const available = Object.fromEntries(
+    AI_PROVIDERS.map((provider) => [provider, isProviderConfigured(settings, provider)]),
+  );
+  const savedKeys = new Set(
+    HOSTED_PROVIDERS.filter(({ id, keyField }) => settings[`${id}ApiKeyStored`] ?? isMaskedKey(settings[keyField]))
+      .map(({ keyField }) => keyField),
+  );
+  const safeSettings = omitProviderKeys(settings) as Omit<ServerAISettings, ProviderKeyField>;
+  for (const provider of AI_PROVIDERS) {
+    delete safeSettings[`${provider}Configured`];
+    delete safeSettings[`${provider}ApiKeyConfigured`];
+    delete safeSettings[`${provider}ApiKeyStored`];
+  }
+  return { available, savedKeys, safeSettings };
+}
 
 interface SettingsViewProps {
   onRefreshCredentials: () => void;
@@ -59,42 +73,40 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefreshCredentials
       requireApprovalForAll: s.requireApprovalForAll ?? false,
     };
   });
-  const [backendConfiguredFlags, setBackendConfiguredFlags] = useState<{
-    gemini?: boolean;
-    openrouter?: boolean;
-    anthropic?: boolean;
-  }>({});
-  const [showAiKey, setShowAiKey] = useState(false);
-  const [aiSaveSuccess, setAiSaveSuccess] = useState(false);
+  const originalAiSettings = useRef(aiSettings);
+  const [availableProviders, setAvailableProviders] = useState<Partial<Record<AIProvider, boolean>>>({});
+  const [savedKeys, setSavedKeys] = useState<ReadonlySet<ProviderKeyField>>(() => new Set());
+  const [keyEdits, setKeyEdits] = useState<Partial<Record<ProviderKeyField, string | null>>>({});
+  const [isLoadingSettings, setIsLoadingSettings] = useState(true);
+  const [isSavingSettings, setIsSavingSettings] = useState(false);
+  const [saveFeedback, setSaveFeedback] = useState<{ ok: boolean; message: string } | null>(null);
 
-  // Oracle VPS Endpoint & Backend API Key
-  const [vpsEndpoint, setVpsEndpoint] = useState(localStorage.getItem('vibe_vps_endpoint') || 'http://localhost:3001');
-  const [apiKey, setApiKey] = useState(getBackendApiKey());
-  const [rememberKey, setRememberKey] = useState(() => isRememberApiKeyEnabled());
+  const [vpsEndpoint, setVpsEndpoint] = useState(getVpsEndpoint);
+  const [apiKey, setApiKey] = useState(getBackendApiKey);
+  const [rememberKey, setRememberKey] = useState(isRememberApiKeyEnabled);
   const [showApiKey, setShowApiKey] = useState(false);
 
-  // Fetch backend settings and masked keys on mount
   useEffect(() => {
-    let isMounted = true;
-    const fetchBackendSettings = async () => {
-      const serverSettings = await apiFetchSettings();
-      if (serverSettings && isMounted) {
-        setAiSettings(prev => ({
-          ...prev,
-          ...serverSettings,
-          timezone: serverSettings.timezone || prev.timezone,
-        }));
-        setBackendConfiguredFlags({
-          gemini: Boolean((serverSettings as unknown as Record<string, unknown>).geminiConfigured ?? (serverSettings as unknown as Record<string, unknown>).geminiApiKeyConfigured),
-          openrouter: Boolean((serverSettings as unknown as Record<string, unknown>).openrouterConfigured ?? (serverSettings as unknown as Record<string, unknown>).openrouterApiKeyConfigured),
-          anthropic: Boolean((serverSettings as unknown as Record<string, unknown>).anthropicConfigured ?? (serverSettings as unknown as Record<string, unknown>).anthropicApiKeyConfigured),
-        });
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]);
+    void apiFetchSettings(signal).then((serverSettings) => {
+      if (controller.signal.aborted) return;
+      if (serverSettings) {
+        const { available, savedKeys: storedKeys, safeSettings } = readProviderSettings(serverSettings);
+        const settings = {
+          ...originalAiSettings.current,
+          ...safeSettings,
+          timezone: safeSettings.timezone || originalAiSettings.current.timezone,
+        };
+        originalAiSettings.current = settings;
+        setAiSettings(settings);
+        setAvailableProviders(available);
+        setSavedKeys(storedKeys);
       }
-    };
-    fetchBackendSettings();
-    return () => {
-      isMounted = false;
-    };
+      setIsLoadingSettings(false);
+    });
+
+    return () => controller.abort();
   }, []);
 
   const handleSaveSupabase = () => {
@@ -131,42 +143,48 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefreshCredentials
   };
 
   const handleSaveAISettings = async () => {
-    const cleanedVps = vpsEndpoint.trim().replace(/\/$/, '');
-    localStorage.setItem('vibe_vps_endpoint', cleanedVps);
-    saveBackendApiKey(apiKey, rememberKey);
-
-    // Omit masked keys so masked values are never sent back to overwrite backend credentials
-    const payload: Partial<AISettings> = { ...aiSettings };
-    delete payload.ollamaModel;
-    if (isMaskedKey(payload.geminiApiKey)) {
-      delete payload.geminiApiKey;
-    }
-    if (isMaskedKey(payload.openrouterApiKey)) {
-      delete payload.openrouterApiKey;
-    }
-    if (isMaskedKey(payload.anthropicApiKey)) {
-      delete payload.anthropicApiKey;
-    }
-
+    setIsSavingSettings(true);
+    setSaveFeedback(null);
+    const cleanedVps = vpsEndpoint.trim().replace(/\/+$/, '');
     try {
-      const updated = await apiSaveSettings(payload);
-      if (updated) {
-        setAiSettings(prev => ({
-          ...prev,
-          ...updated,
-        }));
-        setBackendConfiguredFlags({
-          gemini: Boolean((updated as unknown as Record<string, unknown>).geminiConfigured ?? (updated as unknown as Record<string, unknown>).geminiApiKeyConfigured),
-          openrouter: Boolean((updated as unknown as Record<string, unknown>).openrouterConfigured ?? (updated as unknown as Record<string, unknown>).openrouterApiKeyConfigured),
-          anthropic: Boolean((updated as unknown as Record<string, unknown>).anthropicConfigured ?? (updated as unknown as Record<string, unknown>).anthropicApiKeyConfigured),
-        });
+      if (cleanedVps) {
+        const endpoint = new URL(cleanedVps);
+        if (!['http:', 'https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
+          throw new TypeError();
+        }
       }
-      setAiSaveSuccess(true);
-      setTimeout(() => setAiSaveSuccess(false), 2500);
-    } catch (err) {
-      console.warn('Backend settings update failed, non-key settings saved locally:', err);
-      setAiSaveSuccess(true);
-      setTimeout(() => setAiSaveSuccess(false), 2500);
+      localStorage.setItem('vibe_vps_endpoint', cleanedVps);
+      saveBackendApiKey(apiKey, rememberKey);
+
+      const payload = Object.fromEntries(
+        Object.entries(aiSettings).filter(([name, value]) =>
+          name !== 'ollamaModel' && value !== originalAiSettings.current[name as keyof AISettings],
+        ),
+      ) as Partial<AISettings>;
+      for (const { keyField } of HOSTED_PROVIDERS) {
+        const draft = keyEdits[keyField];
+        if (draft === null) payload[keyField] = '';
+        else if (draft?.trim()) payload[keyField] = draft.trim();
+      }
+
+      const updated = await apiSaveSettings(payload);
+      const { available, savedKeys: storedKeys, safeSettings } = readProviderSettings(updated);
+      const confirmedSettings = { ...aiSettings, ...safeSettings };
+      originalAiSettings.current = confirmedSettings;
+      setAiSettings((current) => current === aiSettings ? confirmedSettings : current);
+      setAvailableProviders(available);
+      setSavedKeys(storedKeys);
+      setKeyEdits({});
+      setSaveFeedback({ ok: true, message: 'Settings saved on the VPS.' });
+    } catch (error) {
+      setSaveFeedback({
+        ok: false,
+        message: error instanceof TypeError
+          ? 'Enter an HTTP or HTTPS backend URL without credentials, query parameters, or fragments.'
+          : error instanceof Error ? error.message : 'Could not save settings on the VPS.',
+      });
+    } finally {
+      setIsSavingSettings(false);
     }
   };
 
@@ -282,183 +300,97 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefreshCredentials
           </div>
         </div>
 
-        {/* Provider Selector */}
-        <div>
-          <label className="text-xs font-semibold text-slate-300 block mb-2">Preferred AI Provider</label>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            {providers.map(prov => (
-              <button
-                key={prov.id}
-                type="button"
-                onClick={() => setAiSettings({ ...aiSettings, preferredProvider: prov.id })}
-                className={`p-3 rounded-xl border text-left transition-all ${
-                  aiSettings.preferredProvider === prov.id
-                    ? 'bg-fuchsia-950/40 border-fuchsia-500 text-white shadow-glow-pink'
-                    : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:bg-slate-900'
-                }`}
-              >
-                <div className="text-xs font-bold">{prov.label}</div>
-                <div className="text-[10px] text-slate-400 mt-0.5">{prov.description}</div>
-              </button>
-            ))}
+        <fieldset disabled={isLoadingSettings || isSavingSettings} className="space-y-5 disabled:opacity-70">
+          {isLoadingSettings
+            ? <p role="status" className="text-xs text-slate-400">Loading provider settings from the VPS…</p>
+            : Object.keys(availableProviders).length === 0 && <p className="text-xs text-amber-300">Connect to the VPS to see which providers are configured.</p>}
+          <div>
+            <label htmlFor="preferred-ai-provider" className="text-xs font-semibold text-slate-300 block mb-2">Preferred AI provider</label>
+            <select
+              id="preferred-ai-provider"
+              value={aiSettings.preferredProvider}
+              onChange={(e) => setAiSettings({ ...aiSettings, preferredProvider: e.target.value as AISettings['preferredProvider'] })}
+              className="w-full sm:max-w-xs bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-fuchsia-500"
+            >
+              {AI_PROVIDERS.map((provider) => <option key={provider} value={provider}>{PROVIDER_LABELS[provider]}</option>)}
+              <option value="heuristics_only">Heuristics only</option>
+            </select>
           </div>
-        </div>
 
-        {aiSettings.preferredProvider === 'ollama' && (
-          <p className="text-xs text-slate-300 bg-slate-950/60 p-4 rounded-xl border border-slate-800/80">
-            {aiSettings.ollamaModel
-              ? <>VPS model <strong>{aiSettings.ollamaModel}</strong>. Built-in suggestions are used if it is unavailable.</>
-              : 'Set OLLAMA_MODEL on the VPS to enable local model suggestions.'}
-          </p>
-        )}
-
-        {/* Gemini Key Input */}
-        {aiSettings.preferredProvider === 'gemini' && (
-          <div className="space-y-3 bg-slate-950/60 p-4 rounded-xl border border-slate-800/80">
-            <div>
-              <div className="flex justify-between items-center mb-1">
-                <div className="flex items-center gap-2">
-                  <label className="text-xs font-semibold text-slate-300">Google Gemini API Key</label>
-                  {(backendConfiguredFlags.gemini || isMaskedKey(aiSettings.geminiApiKey)) && (
-                    <span className="text-[10px] bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2 py-0.5 rounded-full font-semibold">
-                      Configured on Server
-                    </span>
-                  )}
-                </div>
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setShowAiKey(!showAiKey)}
-                    className="text-xs text-slate-400 hover:text-slate-200 flex items-center gap-1"
-                  >
-                    {showAiKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                    <span>{showAiKey ? 'Hide' : 'Reveal'}</span>
-                  </button>
-                  <a
-                    href="https://aistudio.google.com/app/apikey"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-[11px] text-fuchsia-400 hover:underline flex items-center gap-1"
-                  >
-                    Get free key on Google AI Studio <ExternalLink className="w-3 h-3" />
-                  </a>
-                </div>
+          <div className="space-y-2">
+            <p className="text-xs text-slate-400">Enter or clear the keys for any provider. A blank model uses the provider default.</p>
+            <div className="grid sm:grid-cols-2 gap-3">
+              {HOSTED_PROVIDERS.map(({ id, keyField, modelField }) => {
+                const clearing = keyEdits[keyField] === null;
+                const configured = availableProviders[id];
+                const saved = savedKeys.has(keyField);
+                const label = PROVIDER_LABELS[id];
+                return (
+                  <div key={id} className="min-w-0 space-y-2.5 bg-slate-950/60 p-3.5 rounded-xl border border-slate-800">
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <h4 className="text-sm font-semibold text-slate-200">{label}</h4>
+                      {configured && <span className="text-[11px] text-emerald-300">{saved ? 'Saved on VPS' : 'VPS environment key'}</span>}
+                    </div>
+                    <div>
+                      <label htmlFor={keyField} className="text-xs text-slate-300 block mb-1">{label} API key</label>
+                      <input
+                        id={keyField}
+                        type="password"
+                        autoComplete="new-password"
+                        spellCheck={false}
+                        disabled={clearing}
+                        value={keyEdits[keyField] ?? ''}
+                        onChange={(e) => setKeyEdits((previous) => ({ ...previous, [keyField]: e.target.value }))}
+                        placeholder={clearing ? 'Will clear on save' : configured ? 'Enter a new key to replace' : 'Enter API key'}
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-100 font-mono focus:outline-none focus:border-fuchsia-500"
+                      />
+                      {saved && (
+                        <button
+                          type="button"
+                          onClick={() => setKeyEdits((previous) => ({ ...previous, [keyField]: clearing ? undefined : null }))}
+                          className="mt-1 text-xs text-slate-400 hover:text-white underline underline-offset-2"
+                        >
+                          {clearing ? 'Undo clear' : 'Clear saved key'}
+                        </button>
+                      )}
+                    </div>
+                    <div>
+                      <label htmlFor={modelField} className="text-xs text-slate-300 block mb-1">{label} model override</label>
+                      <input
+                        id={modelField}
+                        value={aiSettings[modelField] ?? ''}
+                        onChange={(e) => setAiSettings({ ...aiSettings, [modelField]: e.target.value })}
+                        placeholder="Provider default"
+                        maxLength={120}
+                        spellCheck={false}
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-100 font-mono focus:outline-none focus:border-fuchsia-500"
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+              <div className="space-y-2 bg-slate-950/60 p-3.5 rounded-xl border border-slate-800">
+                <h4 className="text-sm font-semibold text-slate-200">Ollama</h4>
+                <p className="text-xs text-slate-400">
+                  {aiSettings.ollamaModel ? <>VPS model <strong className="text-slate-200">{aiSettings.ollamaModel}</strong></> : 'Set OLLAMA_MODEL on the VPS to enable Ollama.'}
+                </p>
               </div>
-              <input
-                type={showAiKey ? 'text' : 'password'}
-                value={aiSettings.geminiApiKey || ''}
-                onChange={(e) => setAiSettings({ ...aiSettings, geminiApiKey: e.target.value })}
-                placeholder={backendConfiguredFlags.gemini ? '•••••••• (configured on server)' : 'AIzaSy...'}
-                className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-100 font-mono focus:outline-none focus:border-fuchsia-500"
-              />
-              <span className="text-[10px] text-slate-500 mt-1 block">
-                Never stored in browser storage. Transmitted securely to backend server only.
-              </span>
-            </div>
-
-            <div>
-              <label className="text-xs font-semibold text-slate-300 block mb-1">Model Name</label>
-              <input
-                type="text"
-                value={aiSettings.geminiModel || 'gemini-1.5-flash'}
-                onChange={(e) => setAiSettings({ ...aiSettings, geminiModel: e.target.value })}
-                className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-100 font-mono focus:outline-none focus:border-fuchsia-500"
-              />
             </div>
           </div>
-        )}
 
-        {/* OpenRouter Key Input */}
-        {aiSettings.preferredProvider === 'openrouter' && (
-          <div className="space-y-3 bg-slate-950/60 p-4 rounded-xl border border-slate-800/80">
-            <div>
-              <div className="flex justify-between items-center mb-1">
-                <div className="flex items-center gap-2">
-                  <label className="text-xs font-semibold text-slate-300">OpenRouter API Key</label>
-                  {(backendConfiguredFlags.openrouter || isMaskedKey(aiSettings.openrouterApiKey)) && (
-                    <span className="text-[10px] bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2 py-0.5 rounded-full font-semibold">
-                      Configured on Server
-                    </span>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowAiKey(!showAiKey)}
-                  className="text-xs text-slate-400 hover:text-slate-200 flex items-center gap-1"
-                >
-                  {showAiKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  <span>{showAiKey ? 'Hide' : 'Reveal'}</span>
-                </button>
-              </div>
-              <input
-                type={showAiKey ? 'text' : 'password'}
-                value={aiSettings.openrouterApiKey || ''}
-                onChange={(e) => setAiSettings({ ...aiSettings, openrouterApiKey: e.target.value })}
-                placeholder={backendConfiguredFlags.openrouter ? '•••••••• (configured on server)' : 'sk-or-v1-...'}
-                className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-100 font-mono focus:outline-none focus:border-fuchsia-500"
-              />
-              <span className="text-[10px] text-slate-500 mt-1 block">
-                Never stored in browser storage. Transmitted securely to backend server only.
-              </span>
-            </div>
-
-            <div>
-              <label className="text-xs font-semibold text-slate-300 block mb-1">Model Slug</label>
-              <input
-                type="text"
-                value={aiSettings.openrouterModel || 'meta-llama/llama-3.3-70b-instruct:free'}
-                onChange={(e) => setAiSettings({ ...aiSettings, openrouterModel: e.target.value })}
-                className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-100 font-mono focus:outline-none focus:border-fuchsia-500"
-              />
-            </div>
+          <div>
+            <label htmlFor="global-ai-instructions" className="text-xs font-semibold text-slate-300 block mb-1">Global custom instructions</label>
+            <textarea
+              id="global-ai-instructions"
+              rows={3}
+              value={aiSettings.customInstructions ?? ''}
+              onChange={(e) => setAiSettings({ ...aiSettings, customInstructions: e.target.value })}
+              maxLength={CHAT_LIMITS.instructionsCharacters}
+              className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-fuchsia-500"
+            />
+            <p className="text-xs text-slate-400">Saved on the VPS and used for AI chat and copilot suggestions.</p>
           </div>
-        )}
-
-        {/* Anthropic Key Input */}
-        {aiSettings.preferredProvider === 'anthropic' && (
-          <div className="space-y-3 bg-slate-950/60 p-4 rounded-xl border border-slate-800/80">
-            <div>
-              <div className="flex justify-between items-center mb-1">
-                <div className="flex items-center gap-2">
-                  <label className="text-xs font-semibold text-slate-300">Anthropic API Key</label>
-                  {(backendConfiguredFlags.anthropic || isMaskedKey(aiSettings.anthropicApiKey)) && (
-                    <span className="text-[10px] bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2 py-0.5 rounded-full font-semibold">
-                      Configured on Server
-                    </span>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowAiKey(!showAiKey)}
-                  className="text-xs text-slate-400 hover:text-slate-200 flex items-center gap-1"
-                >
-                  {showAiKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  <span>{showAiKey ? 'Hide' : 'Reveal'}</span>
-                </button>
-              </div>
-              <input
-                type={showAiKey ? 'text' : 'password'}
-                value={aiSettings.anthropicApiKey || ''}
-                onChange={(e) => setAiSettings({ ...aiSettings, anthropicApiKey: e.target.value })}
-                placeholder={backendConfiguredFlags.anthropic ? '•••••••• (configured on server)' : 'sk-ant-...'}
-                className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-100 font-mono focus:outline-none focus:border-fuchsia-500"
-              />
-              <span className="text-[10px] text-slate-500 mt-1 block">
-                Never stored in browser storage. Transmitted securely to backend server only.
-              </span>
-            </div>
-
-            <div>
-              <label className="text-xs font-semibold text-slate-300 block mb-1">Claude Model</label>
-              <input
-                type="text"
-                value={aiSettings.anthropicModel || 'claude-3-5-sonnet-20241022'}
-                onChange={(e) => setAiSettings({ ...aiSettings, anthropicModel: e.target.value })}
-                className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-100 font-mono focus:outline-none focus:border-fuchsia-500"
-              />
-            </div>
-          </div>
-        )}
+        </fieldset>
 
         {/* Laya Engine & Safe Flirtiness Guardrails */}
         <div className="space-y-3 bg-slate-950/80 p-4 rounded-xl border border-slate-800">
@@ -697,13 +629,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefreshCredentials
       </div>
 
       {/* Bottom Save All Button */}
-      <div className="flex justify-end pt-2">
+      <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
+        {saveFeedback && (
+          <p role={saveFeedback.ok ? 'status' : 'alert'} className={saveFeedback.ok ? 'text-xs text-emerald-300' : 'text-xs text-rose-300'}>
+            {saveFeedback.message}
+          </p>
+        )}
         <button
+          type="button"
           onClick={handleSaveAISettings}
+          disabled={isLoadingSettings || isSavingSettings}
           className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-fuchsia-600 to-pink-600 hover:from-fuchsia-500 hover:to-pink-500 text-white text-xs font-bold shadow-glow-pink transition-all"
         >
           <Check className="w-4 h-4" />
-          <span>{aiSaveSuccess ? 'All Settings Saved!' : 'Save Engine Settings'}</span>
+          <span>{isSavingSettings ? 'Saving…' : 'Save Engine Settings'}</span>
         </button>
       </div>
 
