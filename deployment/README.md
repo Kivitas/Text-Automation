@@ -36,7 +36,7 @@ This directory contains the production container and provisioning infrastructure
 
 ## Access Architecture & Topologies
 
-Because browser frontends deployed on Cloudflare Pages execute client-side in the user's browser, a backend isolated on a private network cannot be reached unless both sides are networked together. We support two production configurations:
+Because browser frontends deployed on Cloudflare Workers execute client-side in the user's browser, a backend isolated on a private network cannot be reached unless both sides are networked together. We support two production configurations:
 
 ### Topology A: Fully Private Tailnet (Recommended)
 - **Zero Public Attack Surface**: No public ports open (ports 22 and 3001 are closed).
@@ -45,7 +45,7 @@ Because browser frontends deployed on Cloudflare Pages execute client-side in th
 - **Backend Binding**: Binds strictly to `127.0.0.1:3001` on the host.
 
 ### Topology B: Hybrid Zero Trust with Named Cloudflare Tunnel
-- **Access**: Cloudflare Pages connects to a custom domain backed by a **Named Cloudflare Tunnel** (`cloudflared`).
+- **Access**: The browser loads the frontend from Cloudflare Workers and connects to the backend custom domain through a **Named Cloudflare Tunnel** (`cloudflared`).
 - **Protection**: Enforced with **Cloudflare Access (Zero Trust)** authentication policies (SSO, MFA, Service Tokens).
 - **Backend Binding**: Binds strictly to `127.0.0.1:3001`. No inbound firewall ports required.
 
@@ -154,6 +154,32 @@ QUIET_HOURS_START=23:30
 QUIET_HOURS_END=08:30
 ```
 
+### Optional local AI with Ollama
+
+The `local-ai` Compose profile adds CPU inference on the VPS. The Ollama API is reachable over the Docker bridge. It has no published host port. The `vibe_ollama_models` volume holds downloaded model weights across restarts. Start with one quantized 4B-class model. Plan for at least 12 GB of total VPS RAM when running Vibe, Chromium, Laya, and the model together, plus several GB of disk for the image and weights. CPU-only replies can take several seconds or longer.
+
+1. Add these to the repository-root `.env`:
+
+   ```ini
+   COMPOSE_PROFILES=local-ai
+   OLLAMA_MODEL=qwen3.5:4b
+   OLLAMA_TIMEOUT_MS=45000
+   ```
+
+   Other supported Ollama tags include [`gemma4:e4b`](https://ollama.com/library/gemma4:e4b) and [`gemma3:4b`](https://ollama.com/library/gemma3:4b). Choose a local tag from the Ollama library.
+
+2. Start the model server, pull the model you configured, and restart the backend with the new environment:
+
+   ```bash
+   docker compose --env-file .env -f deployment/docker-compose.yml up -d vibe-ollama
+   docker compose --env-file .env -f deployment/docker-compose.yml exec vibe-ollama ollama pull qwen3.5:4b
+   docker compose --env-file .env -f deployment/docker-compose.yml up -d vibe-backend
+   ```
+
+3. Open **Settings → AI Engines**, select **Ollama**, and save. Built-in rules still handle matching messages. For other drafts the backend calls the local model, then uses built-in suggestions if inference fails or times out. Choosing Ollama keeps the draft prompt on the configured Ollama instance.
+
+If the backend runs directly on the VPS alongside a native Ollama installation, set `OLLAMA_MODEL` in the backend environment and keep Ollama on `127.0.0.1:11434`. Set `OLLAMA_NO_CLOUD=1` for the native service. A custom `OLLAMA_BASE_URL` belongs in the server environment and accepts an HTTP(S) origin. Keep that API on a trusted private network.
+
 ---
 
 ## 3. Persistent Sessions & Browser Profile Security
@@ -161,7 +187,7 @@ QUIET_HOURS_END=08:30
 The Docker container mounts the `vibe_browser_profile` volume directly to `/app/browser-profile`:
 - Active session cookies, tokens, and IndexedDB state for Instagram and WhatsApp persist across container restarts.
 - **Security Notice**: This volume contains sensitive live credentials. File permissions are restricted to `chmod 700`, and the volume is **excluded** from automated backups by default.
-- See [deployment/docs/VPS-SECURITY.md](file:///c:/Users/Sirisha%20Rajana/Desktop/New%20folder/Test%20Automation/deployment/docs/VPS-SECURITY.md) for full storage protection details.
+- See [VPS-SECURITY.md](docs/VPS-SECURITY.md) for full storage protection details.
 
 ---
 

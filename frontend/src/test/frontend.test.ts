@@ -1,6 +1,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { layaEngine } from '../lib/layaEngine';
+import { layaCases } from '../../../shared/test/layaCases';
 import { 
   BUILT_IN_PERSONALITIES, 
   generateDynamicPersonalityReplies 
@@ -498,7 +499,7 @@ describe('Backend Security, Storage Migration, and Masked Key Handling', () => {
     }
   });
 
-  test('14. Failed sends are reported as failed (never fake "sent") and surface a sync issue', async () => {
+  test('14. A lost send response surfaces an uncertain delivery', async () => {
     mockLocalStorage.clear();
     const originalFetch = globalThis.fetch;
     const issues: SyncIssue[] = [];
@@ -508,8 +509,8 @@ describe('Backend Security, Storage Migration, and Masked Key Handling', () => {
     }) as typeof globalThis.fetch;
     try {
       const msg = await apiSendMessage('contact-14', 'hello there', 'instagram');
-      assert.equal(msg.status, 'failed');
-      assert.ok(issues.some((i) => /NOT sent/.test(i.message) && i.severity === 'error'));
+      assert.equal(msg.status, 'delivery_uncertain');
+      assert.ok(issues.some((i) => /could not be confirmed/.test(i.message) && i.severity === 'error'));
     } finally {
       unsubscribe();
       globalThis.fetch = originalFetch;
@@ -587,4 +588,39 @@ describe('Backend Security, Storage Migration, and Masked Key Handling', () => {
       globalThis.fetch = originalFetch;
     }
   });
+});
+for (const fixture of layaCases) {
+  test(`Frontend calibrated Laya handles ${fixture.name}`, async (t) => {
+    const controller = new AbortController();
+    controller.abort(new DOMException('Backend timed out', 'TimeoutError'));
+    t.mock.method(AbortSignal, 'timeout', () => controller.signal);
+    const request = t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+      init.signal?.throwIfAborted();
+      return Response.json({}, { status: 500 });
+    });
+
+    const matrix = await layaEngine.analyze(fixture.text, fixture.history);
+    assert.equal(request.mock.calls[0].arguments[1].signal, controller.signal);
+    assert.equal(matrix.routing.engine, 'laya-contextual-calibrated');
+    assert.equal(matrix.intent.choice, fixture.expectedIntent);
+    assert.equal(matrix.situation.choice, fixture.expectedSituation);
+    assert.equal(matrix.pragmaticSignals?.subtext, fixture.expectedSubtext);
+    assert.equal(matrix.structuredPlan?.intent.primary, fixture.expectedIntent);
+  });
+}
+
+test('Frontend Laya preserves the engine, model and latency returned by the backend', async (t) => {
+  const fixture = layaCases[0];
+  const fallback = layaEngine.evaluateCalibratedLocal(fixture.text, fixture.history);
+  const neural = { ...fallback, routing: { engine: 'laya-neural-router', model: 'fixture/checkpoint', latencyMs: 12.5 } };
+  const responses = [fallback, neural];
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ success: true, data: responses.shift() }));
+
+  const heuristicResult = await layaEngine.analyze(fixture.text, fixture.history);
+  assert.deepEqual(heuristicResult.routing, fallback.routing);
+  assert.equal(heuristicResult.structuredPlan?.intent.primary, fixture.expectedIntent);
+
+  const neuralResult = await layaEngine.analyze(fixture.text, fixture.history);
+  assert.deepEqual(neuralResult.routing, neural.routing);
+  assert.equal(neuralResult.structuredPlan?.intent.primary, fixture.expectedIntent);
 });

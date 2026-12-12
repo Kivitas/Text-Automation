@@ -1,8 +1,8 @@
 import crypto from 'crypto';
 import { EventEmitter } from 'events';
-import { Page } from 'playwright-core';
+import type { ElementHandle, Page } from 'playwright-core';
 import { browserController } from './controller';
-import { Platform } from '../types';
+import { Contact, Platform } from '../types';
 import { rateLimiter } from '../automation/rateLimiter';
 import { PLATFORM_SELECTORS } from './selectors';
 import { db } from '../db';
@@ -354,239 +354,159 @@ export class PlatformAutomator extends EventEmitter {
   }
 
   /**
-   * Verifies that the open conversation in the browser matches the expected contact handle or name.
+   * Verify a recipient from the active conversation header. Inbox rows, page titles,
+   * and partial name matches cannot identify an open thread.
    */
-  private async verifyOpenConversation(page: Page, expected: string): Promise<boolean> {
-    try {
-      const cleanExpected = expected.trim().toLowerCase();
-      if (!cleanExpected) return true;
-      const withoutAt = cleanExpected.startsWith('@') ? cleanExpected.slice(1) : cleanExpected;
-
-      // Check page title
-      const title = await page.title().catch(() => '');
-      const lowerTitle = title.toLowerCase();
-      if (lowerTitle.includes(cleanExpected) || (withoutAt && lowerTitle.includes(withoutAt))) {
-        return true;
-      }
-
-      // Check header and conversation elements scoped strictly to the active thread panel
-      // (avoiding left-sidebar inbox lists like #side / #pane-side / nav / aside)
-      const headerMatched = await page.evaluate(
-        ({ target, noAt }: { target: string; noAt: string }) => {
-          if (document.title) {
-            const dt = document.title.toLowerCase();
-            if (dt.includes(target) || (noAt && dt.includes(noAt))) return true;
-          }
-
-          const scopedHeaderSelectors = [
-            '#main header',
-            'div[data-testid="conversation-header"]',
-            'div[data-testid="chat-title"]',
-            'div[role="main"] header',
-            'div[role="main"] [data-testid*="header"]',
-            'div[role="main"] [role="heading"]',
-            'div[role="main"] h1',
-            'div[role="main"] h2',
-            'div[role="main"] > div > div > div:first-child',
-            'main header',
-            '.chat-header',
-          ];
-
-          for (const sel of scopedHeaderSelectors) {
-            const elements = document.querySelectorAll(sel);
-            for (const el of Array.from(elements)) {
-              // Explicitly skip any element nested inside a sidebar/navigation pane
-              if (el.closest('#side, #pane-side, nav, aside, [role="navigation"]')) {
-                continue;
-              }
-              const text = (el.textContent || '').toLowerCase();
-              const titleAttr = (el.getAttribute('title') || '').toLowerCase();
-              if (text.includes(target) || (noAt && text.includes(noAt))) return true;
-              if (titleAttr.includes(target) || (noAt && titleAttr.includes(noAt))) return true;
-            }
-          }
-
-          return false;
-        },
-        { target: cleanExpected, noAt: withoutAt }
-      ).catch(() => false);
-
-      return headerMatched;
-    } catch {
-      return false;
+  private async verifyOpenConversation(
+    page: Page,
+    platform: Platform,
+    { handle, name }: Pick<Contact, 'handle' | 'name'>
+  ): Promise<boolean> {
+    const url = new URL(page.url());
+    if (url.protocol !== 'https:') return false;
+    switch (platform) {
+      case 'instagram':
+        if (!['www.instagram.com', 'instagram.com'].includes(url.hostname) ||
+            !url.pathname.startsWith('/direct/t/')) return false;
+        break;
+      case 'whatsapp':
+        if (url.hostname !== 'web.whatsapp.com') return false;
+        break;
+      default:
+        if (browserController.getStatus().activePlatform !== platform) return false;
     }
+
+    const selectors = platform === 'instagram'
+      ? ['[role="main"] header', '[role="main"] [data-testid="conversation-header"]']
+      : platform === 'whatsapp'
+        ? ['#main header', '#main [data-testid="conversation-header"]']
+        : ['main header', 'main [data-testid="conversation-header"]', '.chat-header'];
+    // WhatsApp commonly shows the saved display name in the open chat header.
+    const expected = (platform === 'whatsapp' ? name || handle : handle || name)?.trim();
+    if (!expected) return false;
+    return page.evaluate(({ selectors, expected, platform }) => {
+      const normalize = (value: string) => value.trim().replace(/^@/, '').toLowerCase();
+      const target = normalize(expected);
+      if (!target) return false;
+      const headers = document.querySelectorAll(selectors.join(','));
+      for (const header of Array.from(headers)) {
+        if (header.closest('#side, #pane-side, nav, aside, [role="navigation"]')) continue;
+        const candidates = [header, ...Array.from(header.querySelectorAll(
+          'a, span, h1, h2, [role="heading"], [data-testid="chat-title"], [title], [aria-label]'
+        ))];
+        for (const candidate of candidates) {
+          if ([candidate.textContent, candidate.getAttribute('title'), candidate.getAttribute('aria-label')]
+            .some((value) => value && normalize(value) === target)) return true;
+          if (platform === 'instagram' &&
+              normalize(candidate.getAttribute('href')?.replace(/^\/|\/$/g, '') ?? '') === target) return true;
+        }
+      }
+      return false;
+    }, { selectors, expected, platform });
   }
 
   /**
-   * Sends a message into the currently open conversation with human typing simulation.
-   * Protected by global async mutex to prevent concurrent interleaving on the shared page.
-   * If expectedContact is provided, verifies open conversation header/title matches before typing.
+   * Both automated and manually approved sends use the same recipient and composer checks.
    */
-  async sendMessage(platform: Platform, text: string, expectedContact?: string): Promise<boolean> {
-    return await globalAutomatorSendMutex.runExclusive(async () => {
+  async sendMessage(
+    platform: Platform,
+    text: string,
+    recipient: Pick<Contact, 'handle' | 'name'>,
+    signal?: AbortSignal
+  ): Promise<'sent' | 'failed' | 'delivery_uncertain'> {
+    return globalAutomatorSendMutex.runExclusive(async () => {
       const page = browserController.getActivePage();
-      if (!page) {
-        logger.error('[PlatformAutomator] No active page available to send message.');
-        return false;
-      }
+      if (!page) return 'failed';
 
-      if (rateLimiter.isEmergencyStopped()) {
-        logger.warn('[PlatformAutomator] Sending aborted: Emergency Stop active.');
-        return false;
-      }
-
-      // Verify open conversation matches expected contact if provided
-      if (expectedContact) {
-        const matches = await this.verifyOpenConversation(page, expectedContact);
+      const stopped = () => Boolean(signal?.aborted) || rateLimiter.isEmergencyStopped();
+      const checkThread = async (): Promise<boolean> => {
+        if (stopped() || browserController.getActivePage() !== page) return false;
+        const matches = await this.verifyOpenConversation(page, platform, recipient);
         if (!matches) {
-          logger.warn(`[PlatformAutomator] Thread mismatch: expected "${expectedContact}" not found in page header/title.`);
           this.emit('thread_mismatch', {
             platform,
-            expectedContact,
+            expectedContact: recipient.handle || recipient.name,
             timestamp: new Date().toISOString(),
           });
-          return false;
         }
-      }
+        return matches;
+      };
 
+      let input: ElementHandle | null = null;
+      let typedText = '';
+      let submitted = false;
       try {
-        let sent = false;
-        if (platform === 'instagram') {
-          sent = await this.sendInstagramMessage(page, text);
-        } else if (platform === 'whatsapp') {
-          sent = await this.sendWhatsAppMessage(page, text);
-        } else {
-          sent = await this.sendGenericMessage(page, text);
-        }
+        if (!(await checkThread())) return 'failed';
+        input = await this.findComposer(page, platform, stopped);
+        if (!input || !(await checkThread()) || stopped()) return 'failed';
+        if ((await this.readComposer(input)).trim() || stopped()) return 'failed';
 
-        if (sent) {
-          this.lastOutgoingTimestamp = Date.now();
-        }
-        return sent;
-      } catch (err: any) {
-        logger.error(`[PlatformAutomator] Error typing and sending to ${platform}:`, { error: err });
+        // Fill the verified composer in one action so embedded newlines are never
+        // sent as Enter keypresses and remote focus changes cannot redirect typing.
+        typedText = text;
+        await input.fill(text, { timeout: 3000 });
+
+        if ((await this.readComposer(input)).trim() !== text.replace(/\r\n/g, '\n').trim()) return 'failed';
+        if (!(await checkThread()) || stopped()) return 'failed';
+        submitted = true;
+        await input.press('Enter', { timeout: 3000 });
+        this.lastOutgoingTimestamp = Date.now();
+        return 'sent';
+      } catch (err) {
+        logger.error('[PlatformAutomator] Could not complete browser send.', { platform, error: err });
         this.emit('selectors_broken', {
           platform,
-          error: err.message || String(err),
+          error: err instanceof Error ? err.message : String(err),
           timestamp: new Date().toISOString(),
         });
-        return false;
+        // A transport error after pressing Enter is ambiguous.
+        return submitted ? 'delivery_uncertain' : 'failed';
+      } finally {
+        if (!submitted && input && typedText) {
+          // Clear only our own still-attached draft and leave any user-edited draft alone.
+          await input.evaluate((element, typed) => {
+            if (!element.isConnected) return;
+            if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+              if (element.value.trim() !== typed.trim()) return;
+              element.value = '';
+            } else {
+              if (!(element instanceof HTMLElement) || element.innerText.trim() !== typed.trim()) return;
+              element.textContent = '';
+            }
+            element.dispatchEvent(new Event('input', { bubbles: true }));
+          }, typedText.replace(/\r\n/g, '\n')).catch(() => {});
+        }
       }
     });
   }
 
-  /**
-   * Instagram Web DM sender
-   */
-  private async sendInstagramMessage(page: Page, text: string): Promise<boolean> {
-    const selectors = PLATFORM_SELECTORS.instagram.inputSelectors;
-    let input = null;
-
-    for (const sel of selectors) {
-      try {
-        input = await page.waitForSelector(sel, { timeout: 3000 });
-        if (input) break;
-      } catch {
-        // try next fallback selector
-      }
-    }
-
-    if (!input) {
-      this.emit('selectors_broken', {
-        platform: 'instagram',
-        type: 'input_not_found',
-        timestamp: new Date().toISOString(),
-      });
-      throw new Error('Instagram message input field not found using resilient selectors.');
-    }
-
-    await input.click();
-    await page.waitForTimeout(300 + Math.random() * 200);
-
-    // Human typing simulation
-    await this.typeHumanLike(page, text);
-
-    await page.waitForTimeout(200 + Math.random() * 300);
-    await page.keyboard.press('Enter');
-
-    logger.info(`[PlatformAutomator] Instagram message sent: "${text}"`);
-    return true;
+  private readComposer(input: ElementHandle): Promise<string> {
+    return input.evaluate((element) => {
+      if (!element.isConnected) throw new Error('The message composer was removed.');
+      return element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement
+        ? element.value
+        : element instanceof HTMLElement ? element.innerText : '';
+    });
   }
 
-  /**
-   * WhatsApp Web sender
-   */
-  private async sendWhatsAppMessage(page: Page, text: string): Promise<boolean> {
-    const selectors = PLATFORM_SELECTORS.whatsapp.inputSelectors;
-    let input = null;
-
-    for (const sel of selectors) {
-      try {
-        input = await page.waitForSelector(sel, { timeout: 3000 });
-        if (input) break;
-      } catch {
-        // try next fallback selector
-      }
+  private async findComposer(
+    page: Page,
+    platform: Platform,
+    stopped: () => boolean
+  ): Promise<ElementHandle | null> {
+    const config = PLATFORM_SELECTORS[platform === 'instagram' || platform === 'whatsapp' ? platform : 'generic'];
+    for (const selector of config.inputSelectors) {
+      if (stopped()) return null;
+      const scopedSelector = config.chatContainerSelectors.map((container) => `${container} ${selector}`).join(', ');
+      const input = await page.waitForSelector(scopedSelector, { timeout: 2000 }).catch(() => null);
+      if (input) return input;
     }
-
-    if (!input) {
-      this.emit('selectors_broken', {
-        platform: 'whatsapp',
-        type: 'input_not_found',
-        timestamp: new Date().toISOString(),
-      });
-      throw new Error('WhatsApp message input field not found using resilient selectors.');
-    }
-
-    await input.click();
-    await page.waitForTimeout(300 + Math.random() * 200);
-
-    // Human typing simulation
-    await this.typeHumanLike(page, text);
-
-    await page.waitForTimeout(200 + Math.random() * 300);
-    await page.keyboard.press('Enter');
-
-    logger.info(`[PlatformAutomator] WhatsApp message sent: "${text}"`);
-    return true;
-  }
-
-  /**
-   * Generic sender fallback
-   */
-  private async sendGenericMessage(page: Page, text: string): Promise<boolean> {
-    const selectors = PLATFORM_SELECTORS.generic.inputSelectors;
-    let input = null;
-
-    for (const sel of selectors) {
-      try {
-        input = await page.waitForSelector(sel, { timeout: 2000 });
-        if (input) break;
-      } catch {}
-    }
-
-    if (!input) return false;
-
-    await input.click();
-    await this.typeHumanLike(page, text);
-    await page.keyboard.press('Enter');
-    return true;
-  }
-
-  /**
-   * Simulates human typing keystrokes with variable pauses and realistic cadence.
-   */
-  private async typeHumanLike(page: Page, text: string): Promise<void> {
-    for (const char of text) {
-      await page.keyboard.type(char, {
-        delay: rateLimiter.getRandomTypingDelayMs(),
-      });
-
-      // Natural pause at punctuation marks
-      if (['.', ',', '!', '?', ';'].includes(char)) {
-        await page.waitForTimeout(180 + Math.random() * 220);
-      }
-    }
+    this.emit('selectors_broken', {
+      platform,
+      type: 'input_not_found',
+      timestamp: new Date().toISOString(),
+    });
+    return null;
   }
 }
 

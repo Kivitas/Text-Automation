@@ -1,103 +1,90 @@
-name: Deploy Frontend (Cloudflare Pages)
-
-# ==============================================================================
-# Triggers on pushes and pull requests affecting the frontend workspace.
-# Builds the Vite React SPA and deploys to Cloudflare Pages using Wrangler.
-# ==============================================================================
+name: Validate and deploy frontend (Cloudflare Workers)
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
     paths:
       - "frontend/**"
+      - "shared/**"
+      - ".nvmrc"
       - ".github/workflows/deploy-frontend.yml"
   pull_request:
-    branches:
-      - main
+    branches: [main]
     paths:
       - "frontend/**"
+      - "shared/**"
+      - ".nvmrc"
       - ".github/workflows/deploy-frontend.yml"
   workflow_dispatch:
 
-# Cancel in-progress runs for the same branch/PR to conserve CI minutes
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
-# Principle of least privilege: read-only repository contents
 permissions:
   contents: read
 
 jobs:
-  build-and-deploy:
-    name: Build & Deploy to Cloudflare Pages
+  validate:
+    name: Validate Workers build
     runs-on: ubuntu-latest
-    
-    # ENVIRONMENT PROTECTION NOTE:
-    # --------------------------------------------------------------------------
-    # For production security, attach the production deploy to a GitHub Environment
-    # (e.g., 'production' or 'cloudflare-pages-production') configured in:
-    #   GitHub Repo -> Settings -> Environments
-    # This enables:
-    #   1. Required manual deployment reviewers / approvers
-    #   2. Restricted deployment branches (strictly 'main')
-    #   3. Environment-scoped secrets so PR previews cannot access production tokens
-    # --------------------------------------------------------------------------
-    environment:
-      name: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'production' || 'preview' }}
-
+    defaults:
+      run:
+        working-directory: frontend
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Setup Node.js 22.14.0
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: "22.14.0"
-          cache: "npm"
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
           cache-dependency-path: frontend/package-lock.json
-
-      - name: Install dependencies
-        working-directory: frontend
-        run: npm ci
-
-      - name: Typecheck & Test frontend SPA
-        working-directory: frontend
-        run: |
-          npx tsc -b --noEmit
-          npm test
-
-      - name: Build frontend SPA
-        working-directory: frontend
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - name: Build frontend
         run: npm run build
+        env:
+          VITE_BACKEND_URL: https://api.example.com
+      - name: Validate Workers bundle without deploying
+        run: npm run deploy -- --dry-run
 
-      # ------------------------------------------------------------------------
-      # Cloudflare Pages Deployment via Wrangler Action
-      # 
-      # SECURITY PINNING NOTE:
-      # Pinned here by version tag (v3.14.0). For hardened zero-trust CI/CD
-      # pipelines, pin directly by immutable commit SHA:
-      #   uses: cloudflare/wrangler-action@<commit_sha> # v3.14.0
-      #
-      # REQUIRED SECRETS:
-      #   - CLOUDFLARE_ACCOUNT_ID: Your Cloudflare Account Tag/ID (from Cloudflare dashboard)
-      #   - CLOUDFLARE_API_TOKEN: Cloudflare API Token scoped strictly to:
-      #       Account -> Cloudflare Pages: Edit
-      #     (Do NOT use global API keys or tokens with broad zone/account access)
-      # ------------------------------------------------------------------------
-      - name: Deploy Preview to Cloudflare Pages (Same-Repo Pull Request)
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        uses: cloudflare/wrangler-action@392082e81ffbcb9ebdde27400634aa004b35ea37 # v3.14.0
+  deploy:
+    name: Deploy Workers production
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: production
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy frontend/dist --project-name=vibe-frontend --branch=${{ github.head_ref }}
-
-      - name: Deploy Production to Cloudflare Pages (Main Branch)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: cloudflare/wrangler-action@392082e81ffbcb9ebdde27400634aa004b35ea37 # v3.14.0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy frontend/dist --project-name=vibe-frontend --branch=main
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - name: Build production frontend
+        env:
+          VITE_BACKEND_URL: ${{ vars.VITE_BACKEND_URL }}
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+        run: |
+          node -e 'if (URL.parse(process.env.VITE_BACKEND_URL)?.protocol !== "https:") {
+            console.error("Set the production environment variable VITE_BACKEND_URL to an HTTPS URL.");
+            process.exit(1);
+          }'
+          npm run build
+      - name: Deploy frontend
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          : "${CLOUDFLARE_ACCOUNT_ID:?Set CLOUDFLARE_ACCOUNT_ID in the production environment}"
+          : "${CLOUDFLARE_API_TOKEN:?Set CLOUDFLARE_API_TOKEN in the production environment}"
+          npm run deploy

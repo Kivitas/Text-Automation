@@ -1,7 +1,7 @@
 # Vibe - AI Social Communication Copilot
 
 > **An open-source, anti-dry texting coach & social communication layer.**
-> Designed for individuals who want to stop giving dry replies, build genuine romantic or personal chemistry, and manage conversations with confidence - all hosted **100% free** on an **Oracle Cloud Always Free ARM VPS** and accessible from any phone or laptop via **Cloudflare Pages**.
+> Designed for individuals who want to stop giving dry replies, build genuine romantic or personal chemistry, and manage conversations with confidence - all hosted **100% free** on an **Oracle Cloud Always Free ARM VPS** and accessible from any phone or laptop via **Cloudflare Workers**.
 
 ---
 
@@ -23,7 +23,7 @@ Texting someone you like shouldn't feel like a job interview or a high-stakes in
 
 ```
 +--------------------------------------------------------+
-|     Cloudflare Pages (Frontend Web Dashboard)          |
+|     Cloudflare Workers (Frontend Web Dashboard)          |
 |     Accessible on iPhone, Android, MacBook, PC         |
 |     * Contact Cards & "Current vs Desired" Goal        |
 |     * Flirty / Friendly / Humor / Formality Sliders    |
@@ -82,44 +82,43 @@ Click any Contact Card to see:
 Because Instagram and WhatsApp block standard iframes (`X-Frame-Options: DENY`), Vibe runs a headless/headed persistent Chromium browser on your Oracle ARM VPS:
 - Log in once with your credentials / 2FA.
 - The session stays alive permanently inside `./browser-profile`.
-- The live screen streams directly into your Cloudflare Pages dashboard side panel via WebSockets.
+- The dashboard streams Chromium over WebSockets. If streaming is unavailable, the open browser drawer displays authenticated snapshots and sends manual controls over HTTP.
 
 ---
 
-## Quick Start
+## Local quick start
 
-### 1. Database Setup (Supabase Free Tier)
-1. Create a free project at [supabase.com](https://supabase.com).
-2. Go to the **SQL Editor** and run the contents of [`database/schema.sql`](file:///database/schema.sql).
-3. Copy your **Project URL** and **Anon Key**.
+Use Node.js 22.24.0 (see `.nvmrc`). Wrangler requires at least 22.19 for deployment. The backend can use local JSON storage and the built-in heuristic engine without Supabase or an AI provider.
 
-### 2. Frontend Deployment (Cloudflare Pages)
-1. Fork or push this repository to GitHub.
-2. In Cloudflare Dashboard -> **Workers & Pages** -> **Create Application** -> **Pages**.
-3. Set build settings:
-   - **Framework preset:** `Vite`
-   - **Root directory:** `frontend`
-   - **Build command:** `npm run build`
-   - **Output directory:** `dist`
-4. Set Environment Variables:
-   - `VITE_SUPABASE_URL=your_supabase_url`
-   - `VITE_SUPABASE_ANON_KEY=your_supabase_anon_key`
-   - `VITE_BACKEND_URL=http://your-oracle-vps-ip:3001`
+1. Install dependencies and create a local backend configuration.
 
-### 3. Backend Deployment (Oracle Cloud Always Free ARM)
-1. Launch an **Ampere A1 Compute Instance** (Ubuntu 22.04 or 24.04 ARM64, up to 4 OCPU, 12-24 GB RAM) for free.
-2. SSH into your VPS and run:
    ```bash
-   git clone https://github.com/your-repo/vibe.git
-   cd vibe/deployment
-   sudo bash setup-oracle-arm.sh
+   cd backend
+   npm ci
+   cp .env.example .env
    ```
-3. Your persistent browser engine and API will start running 24/7 on port 3001.
 
----
+2. Edit `backend/.env` and set `SIMULATE_SEND=true`, `AUTO_START_BROWSER=false`, and a unique `VIBE_API_KEY`. Leave `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` empty for local storage. Keep provider keys empty to use heuristics.
+3. Start the backend from the `backend` directory with `npm run dev`. In a second terminal start the frontend.
+
+   ```bash
+   cd frontend
+   npm ci
+   npm run dev
+   ```
+
+4. Open `http://localhost:5173`. In Settings, set the backend URL to `http://localhost:3001` and enter the same backend API key. Save the settings.
+5. Add and select a test contact. Paste a sample message into the incoming-message field and select **Analyze & Reply**. Choose or edit a suggested draft, then select **Send via Remote Browser** to exercise a simulated send. With simulation enabled the backend does not submit a real platform message.
+
+The backend writes local data in its configured data directory. See [`backend/.env.example`](backend/.env.example) for the remaining settings. To stop the servers, press Ctrl-C in each terminal.
+
+## Production deployment
+
+The React frontend runs on Cloudflare Workers Static Assets. The API, persistent browser, and optional Laya service run on your host. Follow the [Cloudflare deployment guide](deployment/cloudflare/README.md) for the Worker, HTTPS tunnel, and access configuration, and the [host deployment guide](deployment/README.md) for the backend. For an existing Supabase database, apply outstanding migrations in order, including `20261107000006_queue_mirror.sql` and `20261107000007_delivery_uncertain.sql`, before starting the updated backend. See the [database guide](database/README.md) for the migration procedure.
 
 ## Privacy & BYOK
 * **Zero telemetry.**
+* **Local model:** Run an Ollama model such as `gemma4:e4b` or `qwen3.5:4b` on your VPS. See the [local AI setup](deployment/README.md#optional-local-ai-with-ollama).
 * **Bring Your Own Keys (BYOK):** Use Google Gemini (100% free tier available), OpenRouter (free community models), or Anthropic.
 * Your social session cookies remain strictly inside your private Oracle VPS.
 

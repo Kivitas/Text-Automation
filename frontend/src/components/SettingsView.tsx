@@ -28,6 +28,14 @@ import {
   apiSaveSettings
 } from '../lib/supabase';
 
+const providers: { id: AISettings['preferredProvider']; label: string; description: string }[] = [
+  { id: 'gemini', label: 'Google Gemini', description: 'Google API' },
+  { id: 'openrouter', label: 'OpenRouter', description: 'Hosted model selection' },
+  { id: 'anthropic', label: 'Anthropic', description: 'Claude API' },
+  { id: 'ollama', label: 'Ollama', description: 'Local model on your VPS' },
+  { id: 'heuristics_only', label: 'Heuristics Only', description: 'Built-in rules' },
+];
+
 interface SettingsViewProps {
   onRefreshCredentials: () => void;
 }
@@ -129,6 +137,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefreshCredentials
 
     // Omit masked keys so masked values are never sent back to overwrite backend credentials
     const payload: Partial<AISettings> = { ...aiSettings };
+    delete payload.ollamaModel;
     if (isMaskedKey(payload.geminiApiKey)) {
       delete payload.geminiApiKey;
     }
@@ -268,28 +277,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefreshCredentials
           <div className="flex items-center gap-2">
             <Sparkles className="w-5 h-5 text-fuchsia-400" />
             <h3 className="text-sm font-bold uppercase tracking-wider text-slate-200">
-              Bring Your Own Key (BYOK) AI Engines
+              AI Engines
             </h3>
           </div>
-          <span className="text-[11px] text-fuchsia-400 font-bold bg-fuchsia-500/10 px-2.5 py-0.5 rounded-full border border-fuchsia-500/20">
-            Supports Gemini 1.5 Free Tier
-          </span>
         </div>
 
         {/* Provider Selector */}
         <div>
           <label className="text-xs font-semibold text-slate-300 block mb-2">Preferred AI Provider</label>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            {[
-              { id: 'gemini', label: 'Google Gemini', desc: 'Free Tier / Fast' },
-              { id: 'openrouter', label: 'OpenRouter', desc: 'Llama 3.3 Free / Multi' },
-              { id: 'anthropic', label: 'Anthropic', desc: 'Claude 3.5 Sonnet' },
-              { id: 'heuristics_only', label: 'Heuristics Only', desc: 'Zero API Key needed' },
-            ].map(prov => (
+            {providers.map(prov => (
               <button
                 key={prov.id}
                 type="button"
-                onClick={() => setAiSettings({ ...aiSettings, preferredProvider: prov.id as any })}
+                onClick={() => setAiSettings({ ...aiSettings, preferredProvider: prov.id })}
                 className={`p-3 rounded-xl border text-left transition-all ${
                   aiSettings.preferredProvider === prov.id
                     ? 'bg-fuchsia-950/40 border-fuchsia-500 text-white shadow-glow-pink'
@@ -297,11 +298,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefreshCredentials
                 }`}
               >
                 <div className="text-xs font-bold">{prov.label}</div>
-                <div className="text-[10px] text-slate-400 mt-0.5">{prov.desc}</div>
+                <div className="text-[10px] text-slate-400 mt-0.5">{prov.description}</div>
               </button>
             ))}
           </div>
         </div>
+
+        {aiSettings.preferredProvider === 'ollama' && (
+          <p className="text-xs text-slate-300 bg-slate-950/60 p-4 rounded-xl border border-slate-800/80">
+            {aiSettings.ollamaModel
+              ? <>VPS model <strong>{aiSettings.ollamaModel}</strong>. Built-in suggestions are used if it is unavailable.</>
+              : 'Set OLLAMA_MODEL on the VPS to enable local model suggestions.'}
+          </p>
+        )}
 
         {/* Gemini Key Input */}
         {aiSettings.preferredProvider === 'gemini' && (

@@ -9,7 +9,7 @@ import {
 } from '../types';
 import { heuristicsEngine } from '../heuristics/engine';
 import { layaEngine } from '../heuristics/layaEngine';
-import { aiProviders } from './providers';
+import { aiProviders, isAIProviderConfigured } from './providers';
 import { buildUserPrompt } from './prompts';
 import { diversityEngine } from '../personalities/diversityEngine';
 import { db } from '../db';
@@ -102,23 +102,8 @@ export class SuggestionEngine {
     }
 
     // 4. Try configured AI provider
-    const hasAnyKey =
-      settings.geminiApiKey ||
-      settings.openrouterApiKey ||
-      settings.anthropicApiKey ||
-      process.env.GEMINI_API_KEY ||
-      process.env.OPENROUTER_API_KEY ||
-      process.env.ANTHROPIC_API_KEY;
-
-    if (hasAnyKey) {
+    if (isAIProviderConfigured(settings)) {
       try {
-        const effectiveSettings: AISettings = {
-          ...settings,
-          geminiApiKey: settings.geminiApiKey || process.env.GEMINI_API_KEY,
-          openrouterApiKey: settings.openrouterApiKey || process.env.OPENROUTER_API_KEY,
-          anthropicApiKey: settings.anthropicApiKey || process.env.ANTHROPIC_API_KEY,
-        };
-
         const targetStrategies = [
           layaDecision.recommendedStrategy.choice,
           'unexpected_observation',
@@ -135,14 +120,7 @@ export class SuggestionEngine {
           isSerious
         );
 
-        const result = await aiProviders.generateSuggestions(prompt, effectiveSettings);
-
-        let providerName: Suggestion['generatedBy'] = result.provider || 'gemini';
-        if (!result.provider) {
-          if (effectiveSettings.preferredProvider === 'openrouter') providerName = 'openrouter';
-          if (effectiveSettings.preferredProvider === 'anthropic') providerName = 'anthropic';
-        }
-
+        const result = await aiProviders.generateSuggestions(prompt, settings);
         const rawOptions = result.options.slice(0, 3);
         const safeOptions = !allowExplicit
           ? this.sanitizeExplicitContent(rawOptions, incomingMessage.text, contact, recentOutgoing, customPresets, layaDecision)
@@ -153,7 +131,7 @@ export class SuggestionEngine {
           incomingMessageId: incomingMessage.id,
           options: safeOptions,
           layaAnalysis: layaDecision,
-          generatedBy: providerName,
+          generatedBy: result.provider,
         };
       } catch (err) {
         console.warn('[SuggestionEngine] AI generation failed, falling back to dynamic diversity engine:', (err as Error).message);

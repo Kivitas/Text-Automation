@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Contact, Message, Suggestion, SuggestionOption } from '../types';
 import { getPersonalityPreset } from '../lib/personalities';
 import { PersonalityPlaygroundModal } from './PersonalityPlaygroundModal';
@@ -21,7 +21,7 @@ interface AntiDryCopilotProps {
   contact: Contact;
   messages: Message[];
   suggestion: Suggestion | null;
-  onSendMessage: (text: string) => Promise<void>;
+  onSendMessage: (text: string, deliveryId: string) => Promise<Message['status']>;
   onIncomingMessage?: (text: string) => Promise<void>;
   onRefreshSuggestions: () => Promise<void>;
   onUpdateContact?: (updated: Contact) => Promise<void> | void;
@@ -44,6 +44,8 @@ export const AntiDryCopilot: React.FC<AntiDryCopilotProps> = ({
   const [newIncomingInput, setNewIncomingInput] = useState<string>('');
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [isSending, setIsSending] = useState(false);
+  const sendingRef = useRef(false);
+  const attemptRef = useRef<{ id: string; contactId: string; text: string } | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [sendSuccessToast, setSendSuccessToast] = useState(false);
   const [isPlaygroundOpen, setIsPlaygroundOpen] = useState(false);
@@ -73,13 +75,26 @@ export const AntiDryCopilot: React.FC<AntiDryCopilotProps> = ({
   };
 
   const handleSend = async () => {
-    if (!draftText.trim()) return;
+    const text = draftText.trim();
+    if (!text || sendingRef.current) return;
+    const previous = attemptRef.current;
+    const attempt = previous?.contactId === contact.id && previous.text === text
+      ? previous
+      : { id: crypto.randomUUID(), contactId: contact.id, text };
+    attemptRef.current = attempt;
+    sendingRef.current = true;
     setIsSending(true);
+    setSendSuccessToast(false);
     try {
-      await onSendMessage(draftText.trim());
-      setSendSuccessToast(true);
-      setTimeout(() => setSendSuccessToast(false), 3000);
+      const status = await onSendMessage(text, attempt.id);
+      if (status === 'sent') {
+        setSendSuccessToast(true);
+        setDraftText((current) => current.trim() === text ? '' : current);
+        setTimeout(() => setSendSuccessToast(false), 3000);
+      }
+      if (status !== 'delivery_uncertain') attemptRef.current = null;
     } finally {
+      sendingRef.current = false;
       setIsSending(false);
     }
   };
@@ -300,7 +315,7 @@ export const AntiDryCopilot: React.FC<AntiDryCopilotProps> = ({
           <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs flex items-center justify-between animate-fade-in">
             <div className="flex items-center gap-2">
               <Check className="w-4 h-4 text-emerald-400" />
-              <span>Message dispatched to persistent Chromium session on Oracle VPS! Queued with human keystroke typing.</span>
+              <span>Message sent.</span>
             </div>
             <button 
               onClick={onOpenRemoteBrowser} 
@@ -342,7 +357,7 @@ export const AntiDryCopilot: React.FC<AntiDryCopilotProps> = ({
                 </div>
                 <div className="flex items-center gap-1 mt-1 text-[10px] text-slate-400 font-mono px-1">
                   <span>{new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                  {isMe && <span>• {msg.status}</span>}
+                  {isMe && <span>• {msg.status === 'delivery_uncertain' ? 'Check delivery' : msg.status}</span>}
                 </div>
               </div>
             );

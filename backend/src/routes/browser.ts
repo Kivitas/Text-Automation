@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
-import { browserController } from '../browser/controller';
+import type { Page } from 'playwright-core';
+import { BROWSER_VIEWPORT, browserController } from '../browser/controller';
 import { platformAutomator } from '../browser/automator';
 import { automationQueue } from '../automation/queue';
 import { rateLimiter } from '../automation/rateLimiter';
@@ -9,6 +10,75 @@ import { validateNavigateBody, validatePlatform } from '../middleware/validation
 import { asyncHandler } from '../middleware/errorHandler';
 
 const router = Router();
+const MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024;
+const MAX_CONTROL_TEXT = 4000;
+const CONTROL_KEYS = new Set([
+  'Enter', 'Backspace', 'Delete', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft',
+  'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown',
+]);
+let snapshot: { page: Page; frame: Promise<Buffer> } | undefined;
+
+function boundedNumber(value: unknown, min: number, max: number): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
+}
+
+// JPEG fallback for clients that cannot receive a WebSocket screencast.
+router.get('/snapshot', asyncHandler(async (_req: Request, res: Response) => {
+  res.set('Cache-Control', 'no-store');
+  const page = browserController.getActivePage();
+  if (!page) {
+    res.sendStatus(204);
+    return;
+  }
+
+  if (snapshot?.page !== page) {
+    const frame = page.screenshot({ type: 'jpeg', quality: 58, timeout: 2000 }).finally(() => {
+      if (snapshot?.frame === frame) snapshot = undefined;
+    });
+    snapshot = { page, frame };
+  }
+  const frame = await snapshot.frame.catch(() => null);
+  if (page !== browserController.getActivePage() || !frame?.length || frame.length > MAX_SNAPSHOT_BYTES) {
+    res.sendStatus(503);
+    return;
+  }
+
+  res.type('image/jpeg').end(frame);
+}));
+
+// Manual controls use the same Chromium page as the WebSocket transport.
+router.post('/control', asyncHandler(async (req: Request, res: Response) => {
+  res.set('Cache-Control', 'no-store');
+  if (!browserController.getActivePage()) {
+    res.status(409).json({ success: false, error: 'Open the browser before sending controls.' });
+    return;
+  }
+
+  const { action, x, y, deltaX, deltaY, text, key, submit } = req.body || {};
+  const validPoint = boundedNumber(x, 0, BROWSER_VIEWPORT.width) && boundedNumber(y, 0, BROWSER_VIEWPORT.height);
+  if (action === 'mouse_click' && validPoint) {
+    await browserController.clickAt(x, y);
+  } else if (action === 'mouse_wheel' && validPoint && boundedNumber(deltaX, -2000, 2000) && boundedNumber(deltaY, -2000, 2000)) {
+    await browserController.scroll(deltaX, deltaY, x, y);
+  } else if (action === 'type_text' && typeof text === 'string' && text.length > 0 && text.length <= MAX_CONTROL_TEXT &&
+    (submit === undefined || typeof submit === 'boolean')) {
+    await browserController.typeInput(text, 0);
+    if (submit) await browserController.pressKey('Enter');
+  } else if (action === 'key_press' && CONTROL_KEYS.has(key)) {
+    await browserController.pressKey(key);
+  } else if (action === 'go_back') {
+    await browserController.goBack();
+  } else if (action === 'go_forward') {
+    await browserController.goForward();
+  } else if (action === 'reload') {
+    await browserController.reload();
+  } else {
+    res.status(400).json({ success: false, error: 'Invalid browser control.' });
+    return;
+  }
+
+  res.sendStatus(204);
+}));
 
 // GET /api/browser/status
 router.get(
@@ -90,8 +160,8 @@ router.post(
   '/emergency-stop',
   asyncHandler(async (_req: Request, res: Response) => {
     rateLimiter.setEmergencyStop(true);
-    const count = automationQueue.cancelAll();
     db.updateSettings({ emergencyStop: true }).catch(() => {});
+    const count = automationQueue.cancelAll();
 
     wsServer.broadcast({
       type: 'anti_ban_warning',

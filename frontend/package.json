@@ -9,7 +9,8 @@
     "build": "tsc -b && vite build",
     "test": "tsx --test src/test/frontend.test.ts",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "deploy": "wrangler deploy"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.0",
@@ -28,6 +29,7 @@
     "oxlint": "^1.90.0",
     "tsx": "^4.23.15",
     "typescript": "~7.0.2",
-    "vite": "^8.3.6"
+    "vite": "^8.3.6",
+    "wrangler": "4.173.1"
   }
 }

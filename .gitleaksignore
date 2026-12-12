@@ -1,0 +1,2 @@
+# Historical dummy key used solely to interpolate the Compose CI configuration.
+7b0dd7c353d0934def18af78036e4b8fd794beb1:.github/workflows/ci.yml:vibe-api-key:117

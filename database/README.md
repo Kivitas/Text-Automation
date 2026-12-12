@@ -150,6 +150,11 @@ All migrations are located in `database/migrations/` and are fully idempotent.
    - Creates explicit full-access policies for `service_role`.
    - Revokes all permissions from `anon` and `public`.
 
+4. **`20261107000004_schema_drift_and_rls_fix.sql`** updates the settings policies and fills schema gaps.
+5. **`20261107000005_queue_watcher_and_emergency_stop.sql`** creates the queue mirror and watcher tables and adds the emergency stop setting.
+6. **`20261107000006_queue_mirror.sql`** adds the paused-reply reason and installs the service-role-only queue reconciliation function.
+7. **`20261107000007_delivery_uncertain.sql`** adds a delivery status for outgoing messages whose outcome needs review.
+
 ### Applying Migrations via Supabase CLI
 ```bash
 # Link to your Supabase project (if not linked)
@@ -164,6 +169,10 @@ Copy and run each migration in numerical sequence:
 1. `database/migrations/20261107000001_security_hardening.sql`
 2. `database/migrations/20261107000002_api_keys_encryption.sql`
 3. `database/migrations/20261107000003_rls_single_owner_policies.sql`
+4. `database/migrations/20261107000004_schema_drift_and_rls_fix.sql`
+5. `database/migrations/20261107000005_queue_watcher_and_emergency_stop.sql`
+6. `database/migrations/20261107000006_queue_mirror.sql`
+7. `database/migrations/20261107000007_delivery_uncertain.sql`
 
 ---
 
@@ -198,7 +207,7 @@ Following the database security migrations, the storage layer (`LocalStore`, `Su
 ### 6.2 Single-Owner RLS Alignment (`SUPABASE_OWNER_ID`)
 - **Service Role RLS Context:** Supabase backend calls made via the `service_role` key run with elevated permissions where `auth.uid()` evaluates to `NULL`.
 - **Explicit `owner_id` Assignment:** Inserts across user tables (`contacts`, `messages`, `suggestions`, `heuristic_rules`, `memory_facts`, `contact_reports`, `system_settings`, `personality_presets`, `audit_logs`) explicitly set `owner_id` from the `SUPABASE_OWNER_ID` environment variable.
-- **Frontend Interoperability:** This guarantees that when the authenticated owner logs in via the Cloudflare Pages frontend, all data created by the backend automator is visible under the single-owner RLS policy `auth.uid() = owner_id`.
+- **Frontend Interoperability:** This guarantees that when the authenticated owner logs in via the Cloudflare Workers frontend, all data created by the backend automator is visible under the single-owner RLS policy `auth.uid() = owner_id`.
 
 ### 6.3 Right-to-Erasure (GDPR / DPDP Contact Deletion Cascade)
 - Invoking `deleteContact(contactId)` executes a cascading wipe across all associated data assets:
@@ -210,7 +219,13 @@ Following the database security migrations, the storage layer (`LocalStore`, `Su
   - `pendingQueue` (any scheduled or queued auto-replies)
 - Implemented atomically in both `LocalStore` and `SupabaseStore`.
 
-### 6.4 Automated Data Retention Pruning
+### 6.4 Queue Recovery and Backups
+
+The backend recovers queued replies from `$VIBE_DATA_DIR/vibe_db.json` in both local and Supabase modes. Run one backend instance per queue and keep its data directory on a persistent volume. Docker Compose mounts `vibe_data` at `/app/data`. Include that volume and its encryption key in your backup and recovery procedure. Review the queue before starting automation from a restored backup since the snapshot may predate sends that already happened.
+
+Apply the queue mirror migration before upgrading a Supabase-backed deployment. The backend sends snapshots in order, retries transient failures, and atomically reconciles the rows for `SUPABASE_OWNER_ID` in `queued_auto_replies`. The mirror is for inspection. After a restart, the backend resumes eligible pending replies from disk and displays interrupted sends as paused with an unconfirmed delivery status for manual review.
+
+### 6.5 Automated Data Retention Pruning
 - Managed by `backend/src/utils/retentionWorker.ts` with unref'd daily background interval timers.
 - Storage stores implement `purgeOlderThan(table, cutoffIso)`:
   - Expired messages purged beyond retention window (`RETENTION_DAYS_MESSAGES`, default 180 days).

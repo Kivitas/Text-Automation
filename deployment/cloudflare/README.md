@@ -1,7 +1,7 @@
 # Cloudflare Production Deployment & Security Architecture Guide
 
 This guide details the complete production architecture, security controls, and deployment automation for the **Vibe Social Communication Copilot** stack using Cloudflare's ecosystem:
-- **Cloudflare Pages**: Static React SPA hosting with zero-trust headers and SPA routing.
+- **Cloudflare Workers**: Static React SPA hosting with zero-trust headers and SPA routing.
 - **Cloudflare Tunnel (`cloudflared`)**: Outbound-only tunnel connecting Cloudflare edge to the Oracle ARM VPS Docker backend without opening public inbound ports.
 - **Cloudflare Access (Zero Trust)**: Identity-aware perimeter gating both API traffic and WebSocket screencast streams.
 - **Cloudflare WAF & Edge Security**: Layer 7 DDoS mitigation, rate limiting, Bot Fight Mode, and Full (strict) TLS.
@@ -14,7 +14,7 @@ This guide details the complete production architecture, security controls, and 
                         +---------------------------------------------+
                         |           Cloudflare Global Network         |
                         |                                             |
-   User Browser ========> [Cloudflare Pages] (Static React SPA)       |
+   User Browser ========> [Cloudflare Workers] (Static React SPA)       |
                         |   - /assets/* (immutable 1y cache)          |
                         |   - /* -> /index.html (200 SPA rewrite)     |
                         |   - Strict CSP (No unsafe-eval, strict origins)
@@ -53,14 +53,17 @@ This guide details the complete production architecture, security controls, and 
 
 ---
 
-## 1. Cloudflare Pages Configuration
+## 1. Cloudflare Workers Configuration
 
-The frontend is an SPA built with Vite and React. It is deployed to Cloudflare Pages.
+The frontend is an SPA built with Vite and React. It is deployed to Cloudflare Workers.
 
-### Configuration Files
-- `frontend/wrangler.toml`: Configures the project name (`vibe-frontend`), compatibility date, and build output directory (`dist`).
-- `frontend/public/_headers`: Emitted to `dist/_headers` during build; defines edge security headers and caching behavior.
-- `frontend/public/_redirects`: Emitted to `dist/_redirects` during build; implements the standard SPA fallback rule `/* /index.html 200`.
+### Configuration files
+
+- `frontend/wrangler.toml` names the Worker `vibe-frontend`, serves the `dist` assets, and enables single-page application fallback.
+- `frontend/public/_headers` provides the static security and cache headers. The build incorporates the HTTPS origin from `VITE_BACKEND_URL` in the content security policy.
+- The frontend build embeds `VITE_*` settings. Set the HTTPS backend URL at build time, and add the exact Worker URL to the backend `ALLOWED_ORIGINS`.
+
+Build and deploy using `npm ci`, `npm run build`, and `npm run deploy` from `frontend`. Run `npm run deploy -- --dry-run` to validate a build without deployment. Deploy the Worker and verify it before switching an existing custom domain. See the [frontend guide](../../frontend/README.md) for setup.
 
 ### Caching Strategy
 1. **SPA Entrypoint (`/*`)**:
@@ -100,7 +103,7 @@ Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'
 
 ### Documented `connect-src` Endpoints
 To prevent arbitrary data exfiltration, `connect-src` is restricted to:
-- `'self'`: Cloudflare Pages assets and local relative endpoints.
+- `'self'`: Cloudflare Workers assets and local relative endpoints.
 - `https://*.supabase.co` & `wss://*.supabase.co`: Supabase REST API and Realtime WebSocket subscription channels.
 - `https://generativelanguage.googleapis.com`: Direct Gemini API calls (see finding in Section 9).
 - `https://openrouter.ai`: Direct OpenRouter API calls.
@@ -279,22 +282,16 @@ Deploy `deployment/cloudflare/security.txt` to `frontend/public/.well-known/secu
 
 The deployment workflow is defined in `.github/workflows/deploy-frontend.yml`.
 
-### Key Features
-1. **Wrangler Action Pinning**:
-   Uses `cloudflare/wrangler-action@v3.14.0`. In enterprise zero-trust pipelines, pin actions by full commit SHA for immutable supply chain security:
-   ```yaml
-   uses: cloudflare/wrangler-action@<commit_sha> # v3.14.0
-   ```
-2. **Minimal Permissions**:
-   Enforces `permissions: contents: read` at the top level.
-3. **Environment Isolation & Protection**:
-   Configured with GitHub Environments (`production` and `preview`). Production deployments require protected branch checks and reviewer sign-off.
-4. **Scoped Cloudflare API Tokens**:
-   The workflow requires two repository secrets:
-   - `CLOUDFLARE_ACCOUNT_ID`: Your Cloudflare account identifier.
-   - `CLOUDFLARE_API_TOKEN`: Cloudflare API Token scoped strictly to **Account -> Cloudflare Pages: Edit**. Never use global API keys.
-5. **PR Preview Deploys**:
-   Every pull request automatically generates a preview deployment under a unique subdomain on `pages.dev`.
+The workflow builds the frontend for each pull request and runs a credential-free Wrangler dry run. A manual dispatch on `main` deploys the Worker through the GitHub `production` environment. Main pushes and non-main dispatches run the dry run.
+
+Configure these environment secrets and variables in GitHub:
+
+- `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` secrets. Scope the token to Workers Scripts Edit for the target account.
+- `VITE_BACKEND_URL` variable with the HTTPS backend origin. Optional `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` variables are public client settings.
+
+For an existing Supabase deployment, apply outstanding database migrations in order, including `20261107000006_queue_mirror.sql` and `20261107000007_delivery_uncertain.sql`, before starting the updated backend on the VPS. Follow the [database guide](../../database/README.md). The backend, Chromium browser, and optional Laya service continue running on the VPS.
+
+After deploying the Worker, add its exact origin to the backend `ALLOWED_ORIGINS`, verify API and WebSocket connectivity, and then move an existing custom domain if desired. An existing Pages project requires its own removal after the migration has been verified.
 
 ---
 

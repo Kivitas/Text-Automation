@@ -153,10 +153,10 @@ export class VibeWebSocketServer {
   private handleClientMessage(ws: WebSocket, msg: Record<string, unknown>): void {
     if (msg.action === 'emergency_stop') {
       rateLimiter.setEmergencyStop(true);
-      automationQueue.cancelAll();
-      db.updateSettings({ emergencyStop: true } as any).catch((err) => {
+      db.updateSettings({ emergencyStop: true }).catch((err) => {
         logger.error(`[WebSocket] Failed to persist emergencyStop to DB: ${formatError(err)}`);
       });
+      automationQueue.cancelAll();
       this.broadcast({
         type: 'anti_ban_warning',
         payload: { message: 'Emergency Stop engaged by client', active: true },

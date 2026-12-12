@@ -130,7 +130,7 @@ LAYA_QUESTIONS = {
     "intent": {
         "type": "choice",
         "instructions": "What is the underlying conversational intent of the incoming message in context?",
-        "options": [
+        "criteria": dict.fromkeys([
             "greeting",
             "conversation_restart",
             "dry_low_effort",
@@ -150,12 +150,12 @@ LAYA_QUESTIONS = {
             "roast_banter",
             "storytelling",
             "closing",
-        ],
+        ]),
     },
     "situation": {
         "type": "choice",
         "instructions": "What is the current situational dynamic of the conversation?",
-        "options": [
+        "criteria": dict.fromkeys([
             "cold_open",
             "high_momentum_banter",
             "stalling_dry_spell",
@@ -166,7 +166,7 @@ LAYA_QUESTIONS = {
             "spicy_18plus_intimate",
             "conflict_tension",
             "casual_catchup",
-        ],
+        ]),
     },
     "emotional_seriousness": {
         "type": "score",

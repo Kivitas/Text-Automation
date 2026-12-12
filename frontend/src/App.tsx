@@ -123,19 +123,15 @@ export function App() {
   };
 
   // Send message via Remote VPS Chromium or Copilot
-  const handleSendMessage = async (text: string) => {
-    if (!activeContact) return;
+  const handleSendMessage = async (text: string, deliveryId: string) => {
+    if (!activeContact) return 'failed' as const;
     const targetId = activeContact.id;
-    const sent = await apiSendMessage(targetId, text, activeContact.platform);
-    if (activeContactIdRef.current !== targetId) return;
-    setMessages(prev => [...prev, sent]);
-
-    // Update session telemetry animation
-    setRemoteSession(prev => ({
-      ...prev,
-      antiBanStatus: 'human_typing',
-      currentAction: `Dispatched message to ${activeContact.platform} thread via Chromium...`,
-    }));
+    const message = await apiSendMessage(targetId, text, activeContact.platform, deliveryId);
+    if (activeContactIdRef.current !== targetId) return message.status;
+    setMessages(prev => prev.some((existing) => existing.id === message.id)
+      ? prev.map((existing) => existing.id === message.id ? message : existing)
+      : [...prev, message]);
+    return message.status;
   };
 
   // Refresh Copilot Suggestions
@@ -355,6 +351,7 @@ export function App() {
         isOpen={isRemoteDrawerOpen}
         onClose={() => setIsRemoteDrawerOpen(false)}
         sessionState={remoteSession}
+        contacts={contacts}
         activeContact={activeContact}
         onScrapedMessage={handleIncomingMessage}
       />

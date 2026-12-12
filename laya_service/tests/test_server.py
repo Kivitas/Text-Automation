@@ -1,11 +1,12 @@
 """Unit tests for Laya Microservice (FastAPI + TestClient)."""
-import os
+import json
+from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from server import app
+import server
 
-client = TestClient(app)
+client = TestClient(server.app)
 
 
 def test_health_endpoint():
@@ -106,6 +107,7 @@ def test_predict_fallback_mode(monkeypatch):
     monkeypatch.delenv("ENV", raising=False)
     monkeypatch.delenv("VIBE_API_KEY", raising=False)
 
+    monkeypatch.setattr(server, "laya_router", None)
     payload = {
         "incoming_message": "What are you up to this weekend?",
         "recent_history": [
@@ -123,9 +125,47 @@ def test_predict_fallback_mode(monkeypatch):
     data = response.json()
     assert data["success"] is True
 
-    # Validate fallback response format
-    if data.get("fallback"):
-        assert data["routing"]["engine"] == "laya-contextual-calibrated"
-        assert data["routing"]["model"] == "convaiinnovations/laya-calibrated"
-        assert "latencyMs" in data["routing"]
-        assert isinstance(data["routing"]["latencyMs"], (int, float))
+    assert data["fallback"] is True
+    assert data["routing"]["engine"] == "laya-contextual-calibrated"
+    assert data["routing"]["model"] == "convaiinnovations/laya-calibrated"
+    assert isinstance(data["routing"]["latencyMs"], (int, float))
+
+
+LAYA_CASES = json.loads(
+    (Path(__file__).resolve().parents[2] / "shared/test/layaCases.json").read_text(encoding="utf-8")
+)
+
+
+@pytest.mark.parametrize("fixture", LAYA_CASES, ids=lambda fixture: fixture["name"])
+def test_predict_returns_native_choices_and_routing(monkeypatch, fixture):
+    """Exercise the Python wire contract with the shared synthetic conversations."""
+    monkeypatch.delenv("LAYA_REQUIRE_KEY", raising=False)
+    monkeypatch.delenv("ENV", raising=False)
+    monkeypatch.delenv("NODE_ENV", raising=False)
+    monkeypatch.delenv("VIBE_API_KEY", raising=False)
+
+    class FixtureRouter:
+        def predict(self, state, questions):
+            assert state["incoming_message"] == fixture["text"]
+            assert state["recent_history"] == fixture["history"]
+            answers = {}
+            for name, choice in {
+                "intent": fixture["expectedIntent"],
+                "situation": fixture["expectedSituation"],
+            }.items():
+                assert choice in questions[name]["criteria"]
+                answers[name] = {"choice": choice, "confidence": 0.9, "probabilities": {choice: 1}}
+            return {"answers": answers, "routing": {"model": "fixture/checkpoint"}}
+
+    monkeypatch.setattr(server, "laya_router", FixtureRouter())
+    response = client.post(
+        "/predict",
+        json={"incomingText": fixture["text"], "recentHistory": fixture["history"]},
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["intent"]["choice"] == fixture["expectedIntent"]
+    assert data["situation"]["choice"] == fixture["expectedSituation"]
+    assert data["routing"]["engine"] == "laya-neural-router"
+    assert data["routing"]["model"] == "fixture/checkpoint"
+    assert data["routing"]["latencyMs"] >= 0

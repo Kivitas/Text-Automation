@@ -123,7 +123,7 @@ CREATE TABLE IF NOT EXISTS public.messages (
     created_at TIMESTAMPTZ DEFAULT now(),
 
     CONSTRAINT chk_messages_sender CHECK (sender IN ('them', 'me')),
-    CONSTRAINT chk_messages_status CHECK (status IN ('received', 'draft', 'pending_approval', 'sent', 'failed')),
+    CONSTRAINT chk_messages_status CHECK (status IN ('received', 'draft', 'pending_approval', 'sent', 'failed', 'delivery_uncertain')),
     CONSTRAINT chk_messages_platform CHECK (platform IN ('instagram', 'whatsapp', 'telegram', 'discord', 'custom')),
     CONSTRAINT chk_messages_text_length CHECK (char_length(text) > 0 AND char_length(text) <= 10000)
 );

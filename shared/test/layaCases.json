@@ -1,0 +1,52 @@
+[
+  {
+    "name": "short reply with a full stop",
+    "text": "Fine.",
+    "history": [],
+    "expectedIntent": "venting_casual",
+    "expectedSituation": "conflict_tension",
+    "expectedSubtext": "passive_aggressive_withdrawal"
+  },
+  {
+    "name": "enthusiastic reply to the same topic",
+    "text": "fine!! see you at 8 🎉",
+    "history": [],
+    "expectedIntent": "roast_banter",
+    "expectedSituation": "cold_open",
+    "expectedSubtext": "none"
+  },
+  {
+    "name": "abrupt shift from long replies",
+    "text": "Fine",
+    "history": [
+      {
+        "sender": "them",
+        "text": "We got a bunch of tickets and there's plenty of room if you want to bring your friends."
+      }
+    ],
+    "expectedIntent": "venting_casual",
+    "expectedSituation": "conflict_tension",
+    "expectedSubtext": "passive_aggressive_withdrawal"
+  },
+  {
+    "name": "playing on conversational slang",
+    "text": "I'm dead 💀",
+    "history": [],
+    "expectedIntent": "humor_hyperbole",
+    "expectedSituation": "cold_open",
+    "expectedSubtext": "none"
+  },
+  {
+    "name": "recent distress changes the meaning",
+    "text": "I'm dead 💀",
+    "history": [
+      {
+        "sender": "them",
+        "text": "I had a panic attack before class."
+      }
+    ],
+    "expectedIntent": "serious_distress",
+    "expectedSituation": "deep_emotional_moment",
+    "expectedSubtext": "none"
+  }
+]

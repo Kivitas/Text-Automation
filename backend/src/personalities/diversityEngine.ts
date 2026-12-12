@@ -503,7 +503,7 @@ export class DiversityEngine {
     }
 
     // --- TOPIC WEAVING (Contextual callbacks to food, sleep, work, gym, gaming) ---
-    if (topic === 'food') {
+    if (topic === 'food' || topic === 'coffee') {
       if (isBloodGod) {
         return [
           'Nutritional supplies are critical for maintaining sovereign borders. Are we acquiring tacos or organizing an agricultural expedition?',

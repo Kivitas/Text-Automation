@@ -1,7 +1,7 @@
 # Stage 1: Build TypeScript application with development dependencies
 FROM node:22-bookworm-slim AS builder
 
-WORKDIR /app
+WORKDIR /app/backend
 
 # Copy package manifests from backend
 COPY backend/package*.json ./
@@ -10,6 +10,7 @@ RUN npm ci
 # Copy tsconfig and backend source files
 COPY backend/tsconfig.json ./
 COPY backend/src ./src
+COPY shared /app/shared
 
 # Compile TypeScript to dist/
 RUN npm run build
@@ -86,7 +87,7 @@ COPY backend/package*.json ./
 RUN npm ci --omit=dev
 
 # 4. Copy compiled dist from builder stage
-COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/backend/dist ./dist
 
 # Ensure non-root ownership of application files and directories
 RUN chown -R vibeuser:vibeuser /app /home/vibeuser
@@ -102,4 +103,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
 USER vibeuser
 
 # Start Vibe Copilot
-CMD ["node", "dist/server.js"]
+CMD ["node", "dist/backend/src/server.js"]

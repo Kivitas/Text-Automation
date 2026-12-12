@@ -1,34 +1,9 @@
-# Cloudflare Pages Configuration (Wrangler)
-# ==============================================================================
-# Configuration file for deploying the Vibe Copilot frontend to Cloudflare Pages.
-# Docs: https://developers.cloudflare.com/pages/configuration/wrangler-configuration/
-# ==============================================================================
-
+# Cloudflare Workers Static Assets serves the Vite SPA.
 name = "vibe-frontend"
-compatibility_date = "2024-11-01"
-pages_build_output_dir = "dist"
+compatibility_date = "2026-12-11"
+workers_dev = true
+preview_urls = false
 
-# Build configuration (referenced by Wrangler and Cloudflare Pages CI/CD)
-[build]
-command = "npm run build"
-watch_dir = "src"
-
-# Production environment settings
-[env.production]
-# Non-secret environment variables (Public values only)
-[env.production.vars]
-# VITE_BACKEND_URL = "https://api.yourdomain.com"
-# VITE_SUPABASE_URL = "https://<your-project>.supabase.co"
-
-# Preview environment settings for PR deployments
-[env.preview]
-[env.preview.vars]
-# VITE_BACKEND_URL = "https://api-staging.yourdomain.com"
-
-# ==============================================================================
-# CRITICAL SECURITY NOTE ON SECRETS:
-# - NEVER put sensitive secrets like VIBE_API_KEY, GEMINI_API_KEY, ANTHROPIC_API_KEY,
-#   or SUPABASE_SERVICE_ROLE_KEY into this file or in any VITE_* variable.
-# - All VITE_* environment variables are embedded into client-side JavaScript bundles
-#   and can be extracted by any visitor.
-# ==============================================================================
+[assets]
+directory = "./dist"
+not_found_handling = "single-page-application"

@@ -250,7 +250,9 @@ class DataStore {
   addMessage(contactId: string, message: Message): Message[] {
     const all = this.getStorage<Record<string, Message[]>>(STORAGE_KEYS.MESSAGES, {});
     const list = all[contactId] || [];
-    const updated = [...list, message];
+    const updated = list.some((existing) => existing.id === message.id)
+      ? list.map((existing) => existing.id === message.id ? message : existing)
+      : [...list, message];
     all[contactId] = updated;
     this.setStorage(STORAGE_KEYS.MESSAGES, all);
     return updated;
@@ -497,9 +499,14 @@ export function getVpsEndpoint(): string {
   return (stored || envVps || 'http://localhost:3001').replace(/\/$/, '');
 }
 
-export async function apiSendMessage(contactId: string, text: string, platform: Contact['platform']): Promise<Message> {
+export async function apiSendMessage(
+  contactId: string,
+  text: string,
+  platform: Contact['platform'],
+  deliveryId: string = crypto.randomUUID()
+): Promise<Message> {
   const base: Message = {
-    id: 'm-' + Date.now(),
+    id: deliveryId,
     contactId,
     platform,
     sender: 'me',
@@ -508,23 +515,28 @@ export async function apiSendMessage(contactId: string, text: string, platform: 
     status: 'pending_approval',
   };
 
-  const r = await backendRequest<Message>('/api/messages/send', {
+  const result = await backendRequest<Message>('/api/messages/send', {
     method: 'POST',
-    body: JSON.stringify({ contactId, text, platform }),
+    body: JSON.stringify({ contactId, text, platform, deliveryId }),
   });
 
-  let finalMessage: Message;
-  if (r.ok) {
-    finalMessage = { ...base, ...(r.data || {}), status: 'sent' };
+  let message: Message;
+  if (result.ok) {
+    message = { ...base, ...result.data };
   } else {
-    // Never claim success: the message was not delivered.
-    const failedBody = r.body as { data?: Partial<Message> } | null | undefined;
-    finalMessage = { ...base, ...(failedBody?.data || {}), status: 'failed' };
-    reportSyncIssue(`Message was NOT sent to ${platform}: ${r.error}`, 'error');
+    const response = result.body as { data?: Message; error?: string } | null | undefined;
+    const status = response?.data?.status ?? (
+      result.status === undefined || result.status >= 500 ? 'delivery_uncertain' : 'failed'
+    );
+    message = { ...base, ...response?.data, status };
+    const notice = status === 'delivery_uncertain'
+      ? 'Delivery could not be confirmed. Check the conversation before sending again.'
+      : `Message could not be sent to ${platform}. ${response?.error || result.error}`;
+    reportSyncIssue(notice, 'error');
   }
 
-  localStore.addMessage(contactId, finalMessage);
-  return finalMessage;
+  localStore.addMessage(contactId, message);
+  return message;
 }
 
 export async function apiReceiveIncomingMessage(

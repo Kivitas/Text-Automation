@@ -3,7 +3,7 @@ import { db } from '../db';
 import { suggestionEngine } from '../ai/engine';
 import { automationQueue } from '../automation/queue';
 import { rateLimiter } from '../automation/rateLimiter';
-import { platformAutomator } from '../browser/automator';
+import { deliverMessage } from '../automation/delivery';
 import { wsServer } from '../websocket/wsServer';
 import { layaEngine } from '../heuristics/layaEngine';
 import { personalityLibrary } from '../personalities/library';
@@ -219,43 +219,13 @@ router.post(
 
     // Check delivery mode: 'immediate' or 'delayed'
     if (sendMode === 'immediate') {
-      if (rateLimiter.isEmergencyStopped()) {
-        res.status(403).json({ success: false, error: 'Emergency stop active.' });
-        return;
-      }
-
-      const msg = await db.addMessage({
-        contactId: contact.id,
-        platform: contact.platform,
-        sender: 'me',
-        text: finalText,
-        timestamp: new Date().toISOString(),
-        status: 'pending_approval',
-      });
-
-      let sent = false;
-      try {
-        sent = await platformAutomator.sendMessage(contact.platform, finalText);
-      } catch {
-        if (process.env.NODE_ENV === 'test' || process.env.SIMULATE_SEND === 'true') {
-          sent = true;
-        } else {
-          sent = false;
-        }
-      }
-      await db.updateMessageStatus(msg.id, sent ? 'sent' : 'failed');
-
-      wsServer.broadcast({
-        type: 'message_sent',
-        payload: { message: msg, contactName: contact.name, success: sent },
-        timestamp: new Date().toISOString(),
-      });
-
-      if (!sent) {
-        res.status(502).json({
+      const result = await deliverMessage(contact, finalText, { id: suggestion.id });
+      if (result.status !== 200) {
+        res.status(result.status).json({
           success: false,
-          error: 'Failed to deliver message immediately',
+          error: result.error,
           data: updated,
+          message: result.message,
         });
         return;
       }
@@ -273,7 +243,8 @@ router.post(
         suggestion.id,
         finalText,
         delaySec,
-        scheduledTime
+        scheduledTime,
+        contact.platform
       );
 
       res.json({

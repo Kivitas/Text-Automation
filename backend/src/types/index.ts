@@ -27,6 +27,8 @@ export interface QueuedAutoReply {
   scheduledSendTime?: string;
   status: 'pending' | 'queued' | 'executing' | 'sending' | 'completed' | 'sent' | 'paused' | 'cancelled' | 'failed';
   enqueuedAt?: string;
+  platform?: Platform;
+  pauseReason?: 'delivery_uncertain' | 'storage_error' | 'dispatch_failed';
 }
 
 export interface BrowserStatus {

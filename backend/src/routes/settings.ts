@@ -5,6 +5,7 @@ import { automationQueue } from '../automation/queue';
 import { validateSettingsBody } from '../middleware/validation';
 import { asyncHandler } from '../middleware/errorHandler';
 import { AISettings } from '../types';
+import { getOllamaConfiguration } from '../ai/providers';
 
 const router = Router();
 
@@ -44,6 +45,7 @@ export function maskSettings(settings: AISettings) {
     geminiApiKeyConfigured: geminiConfigured,
     openrouterApiKeyConfigured: openrouterConfigured,
     anthropicApiKeyConfigured: anthropicConfigured,
+    ollamaModel: getOllamaConfiguration()?.model ?? null,
   };
 }
 
@@ -83,6 +85,9 @@ router.put(
     delete (updates as any).anthropicApiKeyCiphertext;
     delete (updates as any).encryptionKeyId;
     delete (updates as any).keyId;
+
+    // The Ollama endpoint and model come from the server environment.
+    delete updates.ollamaModel;
 
     // Remove synthetic configured flags if passed in body
     delete updates.geminiConfigured;

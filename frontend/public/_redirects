@@ -1,6 +1,0 @@
-# Cloudflare Pages SPA Fallback Redirects
-# ==============================================================================
-# Serves /index.html with status 200 for client-side routing on any non-file path.
-# Static assets matching existing files are automatically served directly.
-# ==============================================================================
-/*    /index.html   200

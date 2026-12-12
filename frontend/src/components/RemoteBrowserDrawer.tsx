@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useCallback, useState, useEffect, useRef } from 'react';
 import { Contact, Platform, RemoteSessionState } from '../types';
 import { getVpsEndpoint, getBackendApiKey, getAuthHeaders } from '../lib/supabase';
 import { BrowserToolbar } from './browser/BrowserToolbar';
@@ -7,7 +7,6 @@ import {
   X, 
   Radio, 
   ShieldCheck, 
-  Terminal, 
   Cpu, 
   Monitor, 
   Wifi, 
@@ -17,10 +16,41 @@ import {
   Unlink
 } from 'lucide-react';
 
+type BrowserControl =
+  | { action: 'go_back' | 'go_forward' | 'reload' }
+  | { action: 'mouse_click'; x: number; y: number }
+  | { action: 'mouse_wheel'; x: number; y: number; deltaX: number; deltaY: number }
+  | { action: 'type_text'; text: string; submit?: boolean }
+  | { action: 'key_press'; key: string };
+
+const SNAPSHOT_INTERVAL_MS = 2000;
+const BROWSER_KEYS = new Set([
+  'Enter', 'Backspace', 'Delete', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft',
+  'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown',
+]);
+
+interface PausedReply {
+  id: string;
+  contactId: string;
+  platform?: Platform;
+  selectedText: string;
+  status: 'paused';
+  pauseReason?: 'delivery_uncertain' | 'storage_error' | 'dispatch_failed';
+}
+
+function readPausedReplies(payload: unknown): PausedReply[] {
+  if (!Array.isArray(payload)) return [];
+  return payload.filter((item): item is PausedReply =>
+    item?.status === 'paused' && typeof item.id === 'string' &&
+    typeof item.contactId === 'string' && typeof item.selectedText === 'string'
+  );
+}
+
 interface RemoteBrowserDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   sessionState: RemoteSessionState;
+  contacts: Contact[];
   activeContact?: Contact | null;
   onScrapedMessage?: (text: string) => Promise<void>;
 }
@@ -29,13 +59,14 @@ export const RemoteBrowserDrawer: React.FC<RemoteBrowserDrawerProps> = ({
   isOpen,
   onClose,
   sessionState,
+  contacts,
   activeContact,
   onScrapedMessage,
 }) => {
   const [activeTab, setActiveTab] = useState<'screencast' | 'connections' | 'anti_ban' | 'telemetry'>('screencast');
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [isSimulatingTyping, setIsSimulatingTyping] = useState(false);
-  const [hasLiveStream, setHasLiveStream] = useState(false);
+  const [frameSource, setFrameSource] = useState<'stream' | 'snapshot' | null>(null);
+  const [browserError, setBrowserError] = useState('');
   const [wsConnected, setWsConnected] = useState(false);
   const [connectionExhausted, setConnectionExhausted] = useState(false);
   const [reconnectSeed, setReconnectSeed] = useState(0);
@@ -43,8 +74,10 @@ export const RemoteBrowserDrawer: React.FC<RemoteBrowserDrawerProps> = ({
   const [urlInput, setUrlInput] = useState('https://www.instagram.com/direct/inbox/');
   const [remoteInputText, setRemoteInputText] = useState('');
   const [emergencyStopped, setEmergencyStopped] = useState(false);
+  const [pausedReplies, setPausedReplies] = useState<PausedReply[]>([]);
+  const [dismissingReply, setDismissingReply] = useState<string | null>(null);
+  const [queueError, setQueueError] = useState('');
   const [isWatchingThread, setIsWatchingThread] = useState(false);
-  const [lastScrapedText, setLastScrapedText] = useState<string | null>(null);
   const [platformStates, setPlatformStates] = useState<Record<string, boolean>>({
     instagram: true,
     whatsapp: true,
@@ -55,9 +88,71 @@ export const RemoteBrowserDrawer: React.FC<RemoteBrowserDrawerProps> = ({
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
-  const hasStreamRef = useRef(false);
+  const controlQueueRef = useRef({ tail: Promise.resolve(true), pending: 0, closed: false });
+  const submittingInputRef = useRef(false);
 
   const vpsHttpUrl = getVpsEndpoint();
+  const streamReady = frameSource === 'stream';
+  const snapshotReady = frameSource === 'snapshot';
+
+  const drawFrame = useCallback(async (blob: Blob, isCurrent: () => boolean) => {
+    const bitmap = await createImageBitmap(blob);
+    try {
+      const canvas = canvasRef.current;
+      const context = canvas?.getContext('2d');
+      if (!canvas || !context || !isCurrent()) return false;
+      if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+      }
+      context.drawImage(bitmap, 0, 0);
+      return true;
+    } finally {
+      bitmap.close();
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const controls = { tail: Promise.resolve(true), pending: 0, closed: false };
+    controlQueueRef.current = controls;
+    return () => { controls.closed = true; };
+  }, [isOpen, vpsHttpUrl]);
+
+  useEffect(() => {
+    if (!isOpen || activeTab !== 'screencast' || (wsConnected && streamReady)) return;
+    const controller = new AbortController();
+    const timer = { id: undefined as ReturnType<typeof setTimeout> | undefined };
+
+    const poll = async () => {
+      let delay = SNAPSHOT_INTERVAL_MS;
+      try {
+        const response = await fetch(`${vpsHttpUrl}/api/browser/snapshot`, {
+          headers: getAuthHeaders(),
+          cache: 'no-store',
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]),
+        });
+        if (response.ok && response.headers.get('Content-Type')?.startsWith('image/jpeg')) {
+          const shown = await drawFrame(await response.blob(), () => !controller.signal.aborted);
+          if (shown) setFrameSource('snapshot');
+        } else if (!controller.signal.aborted) {
+          setFrameSource((source) => source === 'snapshot' ? null : source);
+          if ([401, 403, 404, 429].includes(response.status)) delay = 15000;
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setFrameSource((source) => source === 'snapshot' ? null : source);
+        }
+      }
+
+      if (!controller.signal.aborted) timer.id = setTimeout(poll, delay);
+    };
+    timer.id = setTimeout(poll, SNAPSHOT_INTERVAL_MS);
+    return () => {
+      clearTimeout(timer.id);
+      controller.abort();
+    };
+  }, [activeTab, drawFrame, isOpen, streamReady, vpsHttpUrl, wsConnected]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -147,31 +242,12 @@ export const RemoteBrowserDrawer: React.FC<RemoteBrowserDrawerProps> = ({
           try {
             const msg = JSON.parse(evt.data);
             if (msg.type === 'screencast_frame' && msg.payload?.frame) {
-              if (!hasStreamRef.current) {
-                hasStreamRef.current = true;
-                setHasLiveStream(true);
-              }
               const raw = atob(msg.payload.frame);
               const bytes = new Uint8Array(raw.length);
               for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
               const blob = new Blob([bytes], { type: 'image/jpeg' });
-              void createImageBitmap(blob)
-                .then((bitmap) => {
-                  const canvas = canvasRef.current;
-                  if (!canvas || cancelRef.current) {
-                    bitmap.close();
-                    return;
-                  }
-                  if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
-                    canvas.width = bitmap.width;
-                    canvas.height = bitmap.height;
-                  }
-                  const ctx = canvas.getContext('2d');
-                  if (ctx) {
-                    ctx.drawImage(bitmap, 0, 0);
-                  }
-                  bitmap.close();
-                })
+              void drawFrame(blob, () => !cancelRef.current && wsRef.current === ws)
+                .then((shown) => { if (shown) setFrameSource('stream'); })
                 .catch(() => {});
             } else if (msg.type === 'browser_status' && msg.payload) {
               if (msg.payload.currentUrl) {
@@ -181,6 +257,11 @@ export const RemoteBrowserDrawer: React.FC<RemoteBrowserDrawerProps> = ({
               if (typeof msg.payload.emergencyStop === 'boolean') {
                 setEmergencyStopped(msg.payload.emergencyStop);
               }
+              if (Array.isArray(msg.payload.queue)) {
+                setPausedReplies(readPausedReplies(msg.payload.queue));
+              }
+            } else if (msg.type === 'queue_update') {
+              setPausedReplies(readPausedReplies(msg.payload));
             } else if (msg.type === 'anti_ban_warning' && msg.payload) {
               if (typeof msg.payload.active === 'boolean') {
                 setEmergencyStopped(msg.payload.active);
@@ -192,7 +273,9 @@ export const RemoteBrowserDrawer: React.FC<RemoteBrowserDrawerProps> = ({
         };
 
         ws.onclose = () => {
+          if (wsRef.current !== ws) return;
           setWsConnected(false);
+          setFrameSource((source) => source === 'stream' ? null : source);
           wsRef.current = null;
           if (!cancelRef.current) {
             scheduleReconnect();
@@ -225,8 +308,31 @@ export const RemoteBrowserDrawer: React.FC<RemoteBrowserDrawerProps> = ({
         wsRef.current = null;
       }
       setWsConnected(false);
+      setFrameSource(null);
     };
-  }, [isOpen, reconnectSeed]);
+  }, [drawFrame, isOpen, reconnectSeed, vpsHttpUrl]);
+
+  useEffect(() => {
+    if (!isOpen || wsConnected) return;
+    const controller = new AbortController();
+
+    const loadPausedReplies = async () => {
+      try {
+        const response = await fetch(`${vpsHttpUrl}/api/browser/queue`, {
+          headers: getAuthHeaders(),
+          signal: controller.signal,
+        });
+        if (!response.ok) return;
+        const result = await response.json();
+        if (!controller.signal.aborted) setPausedReplies(readPausedReplies(result.data));
+      } catch {
+        // The WebSocket reconnect path also refreshes the queue.
+      }
+    };
+
+    void loadPausedReplies();
+    return () => controller.abort();
+  }, [isOpen, vpsHttpUrl, wsConnected]);
 
   if (!isOpen) return null;
 
@@ -271,55 +377,74 @@ export const RemoteBrowserDrawer: React.FC<RemoteBrowserDrawerProps> = ({
     await handleNavigatePlatform('custom', formattedUrl);
   };
 
-  const handleBrowserHistory = (action: 'go_back' | 'go_forward' | 'reload') => {
-    if (wsConnected && wsRef.current) {
-      wsRef.current.send(JSON.stringify({ action }));
+  const sendBrowserControl = (control: BrowserControl): Promise<boolean> => {
+    const queue = controlQueueRef.current;
+    const socket = wsRef.current;
+    if (streamReady && socket?.readyState === WebSocket.OPEN && queue.pending === 0) {
+      socket.send(JSON.stringify(control));
+      if (control.action === 'type_text' && control.submit) {
+        socket.send(JSON.stringify({ action: 'key_press', key: 'Enter' }));
+      }
+      return Promise.resolve(true);
     }
+
+    if ((!snapshotReady && queue.pending === 0) || queue.closed || queue.pending >= 24) return Promise.resolve(false);
+    if (control.action === 'mouse_wheel' && queue.pending > 0) return Promise.resolve(false);
+
+    if (queue.pending === 0) queue.tail = Promise.resolve(true);
+    queue.pending += 1;
+    queue.tail = queue.tail.then(async (previousSucceeded) => {
+      if (queue.closed || !previousSucceeded) return false;
+      const response = await fetch(`${vpsHttpUrl}/api/browser/control`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(control),
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!response.ok) throw new Error('Browser control failed');
+      return true;
+    }).catch(() => {
+      if (!queue.closed) setBrowserError('Browser control failed. Check the current frame before trying again.');
+      return false;
+    }).finally(() => { queue.pending -= 1; });
+    return queue.tail;
+  };
+
+  const handleBrowserHistory = (action: 'go_back' | 'go_forward' | 'reload') => {
+    void sendBrowserControl({ action });
   };
 
   const mapClientPointToRemote = (clientX: number, clientY: number): { x: number; y: number } | null => {
     const canvas = canvasRef.current;
-    const container = viewportRef.current;
-    const targetEl = canvas && hasStreamRef.current ? canvas : container;
-    if (!targetEl) return null;
+    if (!canvas || !frameSource) return null;
 
-    const rect = targetEl.getBoundingClientRect();
+    const rect = canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
 
-    const remoteW = canvas && canvas.width > 0 ? canvas.width : 1280;
-    const remoteH = canvas && canvas.height > 0 ? canvas.height : 800;
+    const scale = Math.min(rect.width / canvas.width, rect.height / canvas.height);
+    const offsetX = rect.left + (rect.width - canvas.width * scale) / 2;
+    const offsetY = rect.top + (rect.height - canvas.height * scale) / 2;
+    const x = Math.round((clientX - offsetX) / scale);
+    const y = Math.round((clientY - offsetY) / scale);
 
-    // Account for object-contain letterboxing/pillarboxing inside the element rect
-    const scale = Math.min(rect.width / remoteW, rect.height / remoteH);
-    const drawnW = remoteW * scale;
-    const drawnH = remoteH * scale;
-    const offsetX = rect.left + (rect.width - drawnW) / 2;
-    const offsetY = rect.top + (rect.height - drawnH) / 2;
-
-    const x = Math.max(0, Math.min(remoteW, Math.round((clientX - offsetX) / scale)));
-    const y = Math.max(0, Math.min(remoteH, Math.round((clientY - offsetY) / scale)));
-    return { x, y };
+    return x >= 0 && x < canvas.width && y >= 0 && y < canvas.height ? { x, y } : null;
   };
 
   const handleCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
     viewportRef.current?.focus();
-    if (!wsConnected || !wsRef.current) return;
     const pt = mapClientPointToRemote(e.clientX, e.clientY);
-    if (!pt) return;
-    wsRef.current.send(JSON.stringify({ action: 'mouse_click', x: pt.x, y: pt.y }));
+    if (pt) void sendBrowserControl({ action: 'mouse_click', ...pt });
   };
 
   const handleCanvasWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (!wsConnected || !wsRef.current) return;
     const pt = mapClientPointToRemote(e.clientX, e.clientY);
-    wsRef.current.send(
-      JSON.stringify({
-        action: 'mouse_wheel',
-        deltaX: e.deltaX,
-        deltaY: e.deltaY,
-        ...(pt ? { x: pt.x, y: pt.y } : {}),
-      })
-    );
+    if (!pt) return;
+    void sendBrowserControl({
+      action: 'mouse_wheel',
+      ...pt,
+      deltaX: Math.max(-2000, Math.min(2000, e.deltaX)),
+      deltaY: Math.max(-2000, Math.min(2000, e.deltaY)),
+    });
   };
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
@@ -329,7 +454,7 @@ export const RemoteBrowserDrawer: React.FC<RemoteBrowserDrawerProps> = ({
   };
 
   const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (!wsConnected || !wsRef.current || !touchStartRef.current || e.changedTouches.length === 0) return;
+    if (!touchStartRef.current || e.changedTouches.length === 0) return;
     const start = touchStartRef.current;
     const end = e.changedTouches[0];
     touchStartRef.current = null;
@@ -338,43 +463,43 @@ export const RemoteBrowserDrawer: React.FC<RemoteBrowserDrawerProps> = ({
     const pt = mapClientPointToRemote(end.clientX, end.clientY);
     if (!pt) return;
 
-    if (Math.hypot(dx, dy) < 12) {
-      wsRef.current.send(JSON.stringify({ action: 'mouse_click', x: pt.x, y: pt.y }));
-    } else {
-      wsRef.current.send(
-        JSON.stringify({
-          action: 'mouse_wheel',
-          x: pt.x,
-          y: pt.y,
-          deltaX: Math.round(-dx * 2),
-          deltaY: Math.round(-dy * 2),
-        })
-      );
+    // A tap also produces a click, which is handled by handleCanvasClick.
+    if (Math.hypot(dx, dy) >= 12) {
+      void sendBrowserControl({
+        action: 'mouse_wheel',
+        ...pt,
+        deltaX: Math.max(-2000, Math.min(2000, Math.round(-dx * 2))),
+        deltaY: Math.max(-2000, Math.min(2000, Math.round(-dy * 2))),
+      });
     }
   };
 
   const handleCanvasKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (!wsConnected || !wsRef.current) return;
-    // Don't hijack standard browser shortcuts like Ctrl+R
-    if (e.ctrlKey || e.metaKey) return;
-    e.preventDefault();
+    if (!frameSource || e.ctrlKey || e.metaKey) return;
     if (e.key.length === 1) {
-      wsRef.current.send(JSON.stringify({ action: 'type_text', text: e.key }));
-    } else {
-      wsRef.current.send(JSON.stringify({ action: 'key_press', key: e.key }));
+      e.preventDefault();
+      void sendBrowserControl({ action: 'type_text', text: e.key });
+    } else if (BROWSER_KEYS.has(e.key)) {
+      e.preventDefault();
+      void sendBrowserControl({ action: 'key_press', key: e.key });
     }
   };
 
-  const handleSendRemoteInput = (e: React.FormEvent) => {
+  const handleSendRemoteInput = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!remoteInputText.trim()) return;
-    if (wsConnected && wsRef.current) {
-      wsRef.current.send(JSON.stringify({ action: 'type_text', text: remoteInputText }));
-      wsRef.current.send(JSON.stringify({ action: 'key_press', key: 'Enter' }));
+    if (!remoteInputText.trim() || submittingInputRef.current) return;
+    if (!frameSource) {
+      setBrowserError('Open the browser before sending input.');
+      return;
     }
-    setIsSimulatingTyping(true);
-    setRemoteInputText('');
-    setTimeout(() => setIsSimulatingTyping(false), 2000);
+    submittingInputRef.current = true;
+    setBrowserError('');
+    try {
+      const sent = await sendBrowserControl({ action: 'type_text', text: remoteInputText, submit: true });
+      if (sent) setRemoteInputText((current) => current === remoteInputText ? '' : current);
+    } finally {
+      submittingInputRef.current = false;
+    }
   };
 
   const handleToggleWatcher = async () => {
@@ -411,7 +536,6 @@ export const RemoteBrowserDrawer: React.FC<RemoteBrowserDrawerProps> = ({
       if (res.ok) {
         const json = await res.json();
         if (json.text) {
-          setLastScrapedText(json.text);
           if (onScrapedMessage) await onScrapedMessage(json.text);
           return;
         }
@@ -420,7 +544,6 @@ export const RemoteBrowserDrawer: React.FC<RemoteBrowserDrawerProps> = ({
       // Fallback simulation if VPS isn't connected yet
     }
     const simulated = 'haha wait are you actually coming to the pop-up tomorrow or just hyping it up? 👀';
-    setLastScrapedText(simulated);
     if (onScrapedMessage) await onScrapedMessage(simulated);
   };
 
@@ -450,6 +573,23 @@ export const RemoteBrowserDrawer: React.FC<RemoteBrowserDrawerProps> = ({
     }
   };
 
+  const dismissPausedReply = async (id: string) => {
+    setDismissingReply(id);
+    setQueueError('');
+    try {
+      const response = await fetch(`${vpsHttpUrl}/api/browser/queue/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+      });
+      if (!response.ok && response.status !== 404) throw new Error('Queue dismissal failed');
+      setPausedReplies((items) => items.filter((item) => item.id !== id));
+    } catch {
+      setQueueError('Could not dismiss the paused reply. Try again.');
+    } finally {
+      setDismissingReply(null);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 overflow-hidden bg-slate-950/70 backdrop-blur-sm flex justify-end animate-fade-in">
       {/* Background click to dismiss */}
@@ -472,17 +612,18 @@ export const RemoteBrowserDrawer: React.FC<RemoteBrowserDrawerProps> = ({
                     ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
                     : 'bg-amber-500/10 text-amber-400 border-amber-500/20'
                 }`}>
-                  {wsConnected ? 'VPS STREAM LIVE' : 'INTERACTIVE PREVIEW'}
+                  {streamReady ? 'LIVE STREAM' : snapshotReady ? 'SNAPSHOT MODE' : 'CONNECTING'}
                 </span>
               </div>
               <p className="text-xs text-slate-400 font-mono truncate max-w-sm">
-                Controlled from Cloudflare Pages • {vpsHttpUrl.replace(/^http/, 'ws')}/ws
+                Browser stream • {vpsHttpUrl.replace(/^http/, 'ws')}/ws
               </p>
             </div>
           </div>
 
           <button
             onClick={onClose}
+            aria-label="Close browser"
             className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-all"
           >
             <X className="w-5 h-5" />
@@ -546,6 +687,41 @@ export const RemoteBrowserDrawer: React.FC<RemoteBrowserDrawerProps> = ({
           </button>
         </div>
 
+        {(pausedReplies.length > 0 || queueError) && (
+          <section className="max-h-40 overflow-y-auto border-b border-amber-800/50 bg-amber-950/20 p-3 text-xs">
+            <h2 className="font-semibold text-amber-200">Paused replies</h2>
+            <p className="mt-1 text-slate-300">Check the original conversation before sending again.</p>
+            {queueError && <p role="alert" className="mt-1 text-rose-300">{queueError}</p>}
+            <ul className="mt-2 space-y-2">
+              {pausedReplies.map((reply) => {
+                const contact = contacts.find((item) => item.id === reply.contactId);
+                return (
+                  <li key={reply.id} className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="break-words text-slate-200">{reply.selectedText}</p>
+                      <p className="mt-1 text-slate-400">
+                        {[
+                          contact?.name,
+                          reply.platform,
+                          reply.pauseReason === 'delivery_uncertain' ? 'Delivery unconfirmed' : 'Send paused',
+                        ].filter(Boolean).join(' · ')}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void dismissPausedReply(reply.id)}
+                      disabled={dismissingReply !== null}
+                      className="shrink-0 rounded-md border border-slate-700 px-2 py-1 text-slate-200 disabled:opacity-50"
+                    >
+                      {dismissingReply === reply.id ? 'Dismissing…' : 'Dismiss'}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+
         {/* Tab Controls */}
         <div className="flex border-b border-slate-800 px-4 pt-2 bg-slate-950 overflow-x-auto">
           {[
@@ -556,7 +732,7 @@ export const RemoteBrowserDrawer: React.FC<RemoteBrowserDrawerProps> = ({
           ].map((tab) => (
             <button
               key={tab.id}
-              onClick={() => setActiveTab(tab.id as any)}
+              onClick={() => { if (activeTab !== tab.id) setFrameSource(null); setActiveTab(tab.id as typeof activeTab); }}
               className={`pb-2.5 px-3 text-xs font-bold border-b-2 whitespace-nowrap transition-all ${
                 activeTab === tab.id
                   ? 'border-fuchsia-500 text-white'
@@ -598,10 +774,10 @@ export const RemoteBrowserDrawer: React.FC<RemoteBrowserDrawerProps> = ({
                 >
                   <canvas
                     ref={canvasRef}
-                    aria-label="Live Remote Chromium Stream"
-                    className={`w-full h-full object-contain ${hasLiveStream ? 'block' : 'hidden'}`}
+                    aria-label="Remote Chromium viewport"
+                    className={`w-full h-full object-contain ${frameSource ? 'block' : 'hidden'}`}
                   />
-                  {connectionExhausted && !wsConnected && (
+                  {connectionExhausted && !wsConnected && !snapshotReady && (
                     <div className="absolute inset-0 z-10 bg-slate-950/85 flex flex-col items-center justify-center gap-3 p-4 text-center">
                       <p className="text-xs text-rose-300 font-medium">
                         Lost connection to Remote Browser WebSocket after 10 attempts.
@@ -618,60 +794,21 @@ export const RemoteBrowserDrawer: React.FC<RemoteBrowserDrawerProps> = ({
                       </button>
                     </div>
                   )}
-                  {!hasLiveStream && (
-                    <div className="p-4 flex flex-col justify-between h-full">
-                      {/* Top Bar inside simulated browser */}
-                      <div className="flex items-center justify-between border-b border-slate-800/60 pb-2">
-                        <div className="flex items-center gap-2">
-                          <div className="w-7 h-7 rounded-full bg-fuchsia-600/30 border border-fuchsia-500/50 flex items-center justify-center text-xs font-bold text-fuchsia-300">
-                            {activeContact?.name?.[0] || 'S'}
-                          </div>
-                          <span className="text-xs font-bold text-slate-200">
-                            {activeContact?.name || 'Sofia Martinez'} ({activeContact?.handle || '@sofiamartinez'})
-                          </span>
-                        </div>
-                        <span className="text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20 font-mono">
-                          {isWatchingThread ? 'DOM Auto-Watcher Active' : 'Persistent Session Ready'}
-                        </span>
-                      </div>
-
-                      {/* Simulated Chat messages in viewport */}
-                      <div className="space-y-2 py-3 overflow-hidden text-xs">
-                        <div className="bg-slate-800/70 text-slate-200 p-2.5 rounded-xl rounded-bl-none max-w-[80%] border border-slate-700/50">
-                          {lastScrapedText || 'haha wait are you actually coming to the pop-up tomorrow or just hyping it up? 👀'}
-                        </div>
-
-                        {isSimulatingTyping ? (
-                          <div className="bg-fuchsia-600/20 text-fuchsia-200 p-2.5 rounded-xl rounded-br-none ml-auto max-w-[80%] border border-fuchsia-500/40 animate-pulse flex items-center gap-2">
-                            <Terminal className="w-3.5 h-3.5 text-fuchsia-400 animate-spin" />
-                            <span className="font-mono text-[11px]">Playwright human typing: 42 wpm...</span>
-                          </div>
-                        ) : (
-                          <div className="bg-fuchsia-950/40 text-fuchsia-300 p-2 rounded-xl rounded-br-none ml-auto max-w-[80%] border border-fuchsia-800/40 text-[11px] italic">
-                            [Click anywhere on viewport to focus & type, or use Playwright controls below]
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="text-[10px] text-slate-400 font-mono text-center pb-4">
-                        {wsConnected
-                          ? 'Connected to Oracle ARM VPS. Click reload (↻) above to start live video stream.'
-                          : 'Interactive Preview — Click & type works automatically once your Oracle VPS URL is set in Settings.'}
-                      </div>
+                  {!frameSource && (
+                    <div className="flex h-full items-center justify-center p-4 text-center text-sm text-slate-300">
+                      Use the reload button to open Chromium.
                     </div>
                   )}
 
-                  {/* Real-time Overlay HUD */}
-                  <div className="absolute bottom-2 left-2 flex items-center gap-2 bg-slate-950/80 backdrop-blur-md px-2 py-1 rounded-md border border-slate-800 text-[9px] font-mono text-slate-400">
-                    <span className="text-emerald-400">{hasLiveStream ? 'LIVE CANVAS' : 'CDP READY'}</span>
-                    <span>•</span>
-                    <span>1280x800</span>
-                    <span>•</span>
-                    <span className="text-cyan-400">Click + Scroll + Keyboard Active</span>
-                  </div>
+                  {frameSource && (
+                    <span className="pointer-events-none absolute bottom-2 left-2 rounded-md bg-slate-950/90 px-2 py-1 text-[10px] text-slate-300">
+                      {snapshotReady ? 'Snapshot mode · refreshes every 2 seconds' : 'Live stream'}
+                    </span>
+                  )}
                 </div>
               </div>
 
+              {browserError && <p role="status" className="text-xs text-rose-300">{browserError}</p>}
               {/* Automation and Remote Keyboard Controls */}
               <BrowserAutomationControls
                 activeContact={activeContact}

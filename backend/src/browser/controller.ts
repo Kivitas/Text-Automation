@@ -5,6 +5,7 @@ import { BrowserStatus, Platform } from '../types';
 import { logger } from '../utils/logger';
 
 type ScreencastFrameCallback = (frameBase64: string) => void;
+export const BROWSER_VIEWPORT = { width: 1280, height: 800 };
 
 export class PersistentBrowserController {
   private context: BrowserContext | null = null;
@@ -98,7 +99,7 @@ export class PersistentBrowserController {
           '--disable-blink-features=AutomationControlled',
           '--window-size=1280,800',
         ],
-        viewport: { width: 1280, height: 800 },
+        viewport: BROWSER_VIEWPORT,
         userAgent: process.env.BROWSER_USER_AGENT || undefined,
       });
 
@@ -212,9 +213,9 @@ export class PersistentBrowserController {
   /**
    * Remote interaction: Type text into the currently focused element in the remote browser.
    */
-  public async typeInput(text: string): Promise<void> {
+  public async typeInput(text: string, delay = 65): Promise<void> {
     if (!this.activePage) return;
-    await this.activePage.keyboard.type(text, { delay: 65 });
+    await this.activePage.keyboard.type(text, { delay });
   }
 
   /**

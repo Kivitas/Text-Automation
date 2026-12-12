@@ -35,9 +35,9 @@ Vibe supports two distinct network and hosting topologies depending on privacy r
 +-----------------------------------------------------------------------------------+
 
 +-----------------------------------------------------------------------------------+
-| TOPOLOGY B (Hybrid Zero Trust with Cloudflare Pages)                              |
+| TOPOLOGY B (Hybrid Zero Trust with Cloudflare Workers)                              |
 |                                                                                   |
-|  [ Client Browser ] ---> [ Cloudflare Pages: Frontend SPA ]                       |
+|  [ Client Browser ] ---> [ Cloudflare Workers: Frontend SPA ]                       |
 |                                  |                                                |
 |                             (Cloudflare Access / Zero Trust)                      |
 |                                  v                                                |

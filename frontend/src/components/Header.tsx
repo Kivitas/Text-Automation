@@ -154,6 +154,7 @@ export const Header: React.FC<HeaderProps> = ({
           {/* Remote Browser VPS Drawer Button */}
           <button
             onClick={onOpenRemoteDrawer}
+            aria-label="Remote Browser"
             className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 text-slate-200 text-xs font-semibold shadow-sm transition-all group"
           >
             <span className="relative flex h-2 w-2">

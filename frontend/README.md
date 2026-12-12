@@ -2,7 +2,7 @@
 
 Production-ready modern Web Application built with **React 19 + TypeScript + Vite + Tailwind CSS**, designed for high-conversion conversational chemistry, anti-dry banter generation, and anti-ban automation over persistent Chromium sessions.
 
-Optimized for deployment on **Cloudflare Pages** and responsive on both mobile phones and laptops.
+Optimized for deployment on **Cloudflare Workers** and responsive on both mobile phones and laptops.
 
 ---
 
@@ -25,7 +25,7 @@ Optimized for deployment on **Cloudflare Pages** and responsive on both mobile p
 
 3. **Remote Browser Drawer (Oracle ARM VPS Chromium Session)**:
    - Slide-out drawer connecting to the persistent headless Chromium runner on your Oracle Cloud ARM VPS.
-   - Live simulated screencast frame with viewport controls (reload frame, test keystroke curve, take screenshot, audit DOM).
+   - Live Chromium view with manual navigation, pointer, and keyboard controls. When WebSocket streaming is unavailable, the browser tab refreshes authenticated JPEG snapshots about every two seconds and sends manual controls over HTTP.
    - Platform session health: Instagram (`@alex.codes`), WhatsApp Web, Telegram MTProto.
    - Real-time hardware telemetry: Latency (38ms), Memory (412 MB / 24GB), anti-ban human typing curve (42 WPM).
 
@@ -47,48 +47,30 @@ Optimized for deployment on **Cloudflare Pages** and responsive on both mobile p
 
 ---
 
-## 🛠️ Local Development
+## Local development
 
-```bash
-# Navigate to frontend
-cd frontend
+Follow the [local quick start](../README.md#local-quick-start) to run the backend and frontend together and try a simulated send. The frontend can also be started independently with `npm ci` and `npm run dev`.
 
-# Install dependencies
-npm install
+## Cloudflare Workers deployment
 
-# Run Vite dev server
-npm run dev
-```
+The frontend is a static single-page application served by Workers Static Assets. Use Node.js 22.24.0 (see `.nvmrc`).
 
-Visit `http://localhost:5173` in your browser.
+1. Set `VITE_BACKEND_URL` to the HTTPS URL of the backend tunnel in `frontend/.env.local` or the shell used for the build. The build includes this origin in the frontend content security policy. Optional public Supabase settings are `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
+2. Add the exact Worker frontend origin to the backend's `ALLOWED_ORIGINS` for API and WebSocket access.
+3. Build and deploy from `frontend`.
 
----
+   ```bash
+   npm ci
+   npm run build
+   npm run deploy
+   ```
 
-## 📦 Cloudflare Pages Deployment
+Run `npm run deploy -- --dry-run` to validate the configuration locally. `frontend/wrangler.toml` names the Worker `vibe-frontend`, serves `dist`, and configures SPA fallback. Wrangler requires Cloudflare authentication for a live deployment. Deploy the new Worker and verify its URL before moving an existing custom domain to it. Configure a custom domain and disable `workers.dev` if appropriate for your installation.
 
-### Option A: Cloudflare Dashboard (Git Integration)
-1. Push your repository to GitHub / GitLab.
-2. In Cloudflare Dashboard, go to **Workers & Pages** > **Create application** > **Pages** > **Connect to Git**.
-3. Select your repository.
-4. Configure build settings:
-   - **Framework preset**: `Vite`
-   - **Root directory**: `frontend`
-   - **Build command**: `npm run build`
-   - **Build output directory**: `dist`
-5. Under **Environment variables**, optionally configure:
-   - `VITE_SUPABASE_URL`
-   - `VITE_SUPABASE_ANON_KEY`
-   - `VITE_VPS_ENDPOINT`
-6. Click **Save and Deploy**.
+Vite embeds all `VITE_*` values in the public bundle. Keep the backend API key and provider secrets in the backend or enter the backend key in Settings.
 
-### Option B: Direct CLI Deployment (`wrangler`)
-```bash
-cd frontend
-npm run build
-npx wrangler pages deploy dist --project-name vibe-copilot
-```
+See the [Cloudflare guide](../deployment/cloudflare/README.md) for CI, access, and tunnel setup.
 
----
+## Offline / demo fallback
 
-## 💾 Offline / Demo Fallback
-If no Supabase credentials or backend are configured, the frontend gracefully operates using its comprehensive **Local Reactive Store**, pre-populated with realistic contacts (Sofia Martinez, Chloe Chen, Maya Brooks), sample chat threads, suggestions, and reports.
+If the backend is unavailable, the frontend offers a local store and sample data. A local draft does not establish that a message was delivered.

@@ -333,7 +333,7 @@ export function validateSendMessageBody(req: Request, res: Response, next: NextF
     return;
   }
 
-  const { contactId, text, platform } = req.body;
+  const { contactId, text, platform, deliveryId } = req.body;
 
   if (typeof contactId !== 'string' || !contactId.trim()) {
     res.status(400).json({ success: false, error: 'contactId is required' });
@@ -355,6 +355,12 @@ export function validateSendMessageBody(req: Request, res: Response, next: NextF
       success: false,
       error: `Invalid platform '${platform}'. Allowed: ${ALLOWED_PLATFORMS.join(', ')}`,
     });
+    return;
+  }
+
+  if (deliveryId !== undefined &&
+      (typeof deliveryId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(deliveryId))) {
+    res.status(400).json({ success: false, error: 'deliveryId must be a version 4 UUID.' });
     return;
   }
 
@@ -509,7 +515,7 @@ export function validateSettingsBody(req: Request, res: Response, next: NextFunc
   const { preferredProvider, filterExplicit, minDelaySeconds, maxDelaySeconds, emergencyStop, layaEndpointUrl } = req.body;
 
   if (preferredProvider !== undefined) {
-    const validProviders = ['gemini', 'openrouter', 'anthropic', 'heuristics_only'];
+    const validProviders = ['gemini', 'openrouter', 'anthropic', 'ollama', 'heuristics_only'];
     if (!validProviders.includes(preferredProvider)) {
       res.status(400).json({
         success: false,

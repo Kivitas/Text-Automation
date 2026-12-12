@@ -89,7 +89,7 @@ This document defines the security architecture, threat model, access topologies
 
 ### Understanding the Frontend / Backend Trade-off
 
-A client-side frontend deployed to **Cloudflare Pages** (e.g. `https://vibe-copilot.pages.dev`) executes in the user's browser:
+A client-side frontend deployed to **Cloudflare Workers** (e.g. `https://vibe-frontend.<account>.workers.dev`) executes in the user's browser:
 - If the backend is on a private Tailnet (`https://vibe-copilot.<tailnet>.ts.net` or `100.x.y.z`), the browser on an external machine **cannot** resolve or route to it unless that device is also connected to the same Tailscale network.
 - Modern browsers also enforce **Mixed Content** and **Private Network Access (PNA)** restrictions when a public HTTPS site attempts to fetch local or non-routable IP addresses.
 
@@ -127,7 +127,7 @@ To provide clean, secure communication, we support two production architectures:
 
 ### Topology B: Hybrid Zero Trust with Named Cloudflare Tunnel
 
-For scenarios where the owner needs to access the Cloudflare Pages frontend from any browser without installing the Tailscale client application, while maintaining enterprise-grade Zero Trust protection.
+For scenarios where the owner needs to access the Cloudflare Workers frontend from any browser without installing the Tailscale client application, while maintaining enterprise-grade Zero Trust protection.
 
 ```
 [ Public Browser ]

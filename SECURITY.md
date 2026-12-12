@@ -149,3 +149,5 @@ We enforce automated continuous security scanning in CI:
 - **NPM Audit**: Fails CI if HIGH or CRITICAL severity vulnerabilities exist in dependencies.
 - **Trivy**: Scans Docker container images and configuration files for CVEs. Suppressions may be documented in `.trivyignore` with justification.
 - **SBOM Generation**: Produces CycloneDX Software Bill of Materials with each build for supply chain transparency.
+
+CodeQL and Trivy filesystem reports are available as SARIF artifacts on the Security workflow run. To also publish those reports in the GitHub Security tab, enable code scanning for the repository and set its Actions variable `CODE_SCANNING_UPLOAD` to `true`.

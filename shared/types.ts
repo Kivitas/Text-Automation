@@ -1,4 +1,4 @@
-// Universal Types shared between Cloudflare Pages Frontend and Oracle ARM VPS Backend
+// Types shared by the frontend and backend
 
 export type RelationshipStage = 
   | 'stranger'
@@ -261,7 +261,7 @@ export interface Message {
   sender: 'them' | 'me';
   text: string;
   timestamp: string;
-  status: 'received' | 'draft' | 'pending_approval' | 'sent' | 'failed';
+  status: 'received' | 'draft' | 'pending_approval' | 'sent' | 'failed' | 'delivery_uncertain';
   direction?: 'incoming' | 'outgoing';
   createdAt?: string;
 }
@@ -282,7 +282,7 @@ export interface Suggestion {
   layaAnalysis?: LayaDecisionMatrix;
   chosenOptionIndex?: number;
   editedFinalText?: string;
-  generatedBy: 'heuristics' | 'laya' | 'gemini' | 'openrouter' | 'anthropic';
+  generatedBy: 'heuristics' | 'laya' | 'gemini' | 'openrouter' | 'anthropic' | 'ollama';
   createdAt: string;
 }
 
@@ -354,7 +354,8 @@ export interface AuditLogEntry {
 }
 
 export interface AISettings {
-  preferredProvider: 'gemini' | 'openrouter' | 'anthropic' | 'heuristics_only';
+  preferredProvider: 'gemini' | 'openrouter' | 'anthropic' | 'ollama' | 'heuristics_only';
+  ollamaModel?: string | null; // Read-only model configured on the VPS
   geminiApiKey?: string;
   geminiModel?: string;
   openrouterApiKey?: string;

@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { db } from '../db';
+import { automationQueue } from '../automation/queue';
 import { validateContactBody } from '../middleware/validation';
 import { asyncHandler } from '../middleware/errorHandler';
 
@@ -98,11 +99,13 @@ router.put(
 router.delete(
   '/:id',
   asyncHandler(async (req: Request, res: Response) => {
-    const deleted = await db.deleteContact(req.params.id as string);
+    const contactId = req.params.id as string;
+    const deleted = await db.deleteContact(contactId);
     if (!deleted) {
       res.status(404).json({ success: false, error: 'Contact not found' });
       return;
     }
+    automationQueue.cancelContact(contactId);
     res.json({ success: true, message: 'Contact deleted successfully' });
   })
 );

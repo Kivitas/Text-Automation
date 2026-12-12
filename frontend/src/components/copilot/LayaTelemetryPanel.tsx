@@ -36,7 +36,8 @@ export const LayaTelemetryPanel: React.FC<LayaTelemetryPanelProps> = ({
             Laya System-1 Decision Matrix
           </span>
           <span className="text-[10px] font-mono text-slate-400 px-2 py-0.5 rounded-full bg-slate-900 border border-slate-800">
-            {layaAnalysis.routing.model} • {layaAnalysis.routing.latencyMs}ms
+            {layaAnalysis.routing.engine === 'laya-neural-router' ? 'Neural' : 'Calibrated'}
+            {' • '}{layaAnalysis.routing.model} • {layaAnalysis.routing.latencyMs}ms
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-[11px]">

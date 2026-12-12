@@ -47,6 +47,8 @@ export class SupabaseStore implements IDataStore {
   private client: SupabaseClient;
   private ownerId: string | null = null;
   private inMemoryQueue: QueuedAutoReply[] = [];
+  private queueSyncInProgress = false;
+  private queueSyncRetry: NodeJS.Timeout | null = null;
   private inMemoryWatcherState: Record<string, { lastMessageHash: string; timestamp: string }> = {};
 
   constructor(url: string, key: string, ownerId?: string) {
@@ -207,9 +209,6 @@ export class SupabaseStore implements IDataStore {
   async deleteContact(id: string): Promise<boolean> {
     // Rely on PostgreSQL ON DELETE CASCADE on contacts -> messages, suggestions, memory_facts,
     // contact_reports, queued_auto_replies, and ON DELETE SET NULL on audit_logs.
-    if (this.inMemoryQueue) {
-      this.inMemoryQueue = this.inMemoryQueue.filter((q) => q.contactId !== id);
-    }
     const { error } = await this.client.from('contacts').delete().eq('id', id);
     return !error;
   }
@@ -824,38 +823,53 @@ export class SupabaseStore implements IDataStore {
 
   // --- Queue, Watcher & Audit ---
   getPendingQueue(): QueuedAutoReply[] {
-    return [...this.inMemoryQueue];
+    return this.inMemoryQueue.map((item) => ({ ...item }));
   }
 
   savePendingQueue(items: QueuedAutoReply[]): void {
-    this.inMemoryQueue = [...items];
-    void this.syncPendingQueueToSupabase(items);
+    this.inMemoryQueue = items.map((item) => ({ ...item }));
+    this.mirrorPendingQueue();
+  }
+
+  private mirrorPendingQueue(): void {
+    if (this.queueSyncInProgress || this.queueSyncRetry) return;
+
+    const snapshot = this.inMemoryQueue;
+    this.queueSyncInProgress = true;
+    void this.syncPendingQueueToSupabase(snapshot).then(
+      () => {
+        this.queueSyncInProgress = false;
+        if (this.inMemoryQueue !== snapshot) this.mirrorPendingQueue();
+      },
+      (error) => {
+        this.queueSyncInProgress = false;
+        console.warn('[SupabaseStore] Queue mirror sync failed, retrying in 30 seconds.', error?.code ?? '');
+        this.queueSyncRetry = setTimeout(() => {
+          this.queueSyncRetry = null;
+          this.mirrorPendingQueue();
+        }, 30_000);
+        this.queueSyncRetry.unref();
+      }
+    );
   }
 
   private async syncPendingQueueToSupabase(items: QueuedAutoReply[]): Promise<void> {
-    try {
-      const ids = items.map((i) => i.id);
-      if (ids.length === 0) {
-        await this.client.from('queued_auto_replies').delete().neq('id', '');
-        return;
-      }
-      const rows = items.map((item) => ({
+    const { error } = await this.client.rpc('sync_queued_auto_replies', {
+      queue_owner: this.ownerId,
+      queue_items: items.map((item) => ({
         id: item.id,
-        ...(this.ownerId ? { owner_id: this.ownerId } : {}),
         contact_id: item.contactId,
-        message_id: item.messageId || null,
+        message_id: item.messageId ?? item.incomingMessageId ?? null,
         suggestion_id: item.suggestionId || null,
         selected_text: item.selectedText,
-        platform: (item as any).platform || 'instagram',
+        platform: item.platform ?? null,
         delay_seconds: item.delaySeconds,
         scheduled_time: item.scheduledTime ?? null,
         status: item.status,
-        updated_at: new Date().toISOString(),
-      }));
-      await this.client.from('queued_auto_replies').upsert(rows);
-    } catch (err) {
-      console.warn('[SupabaseStore] Failed to sync pending queue:', (err as Error).message);
-    }
+        pause_reason: item.pauseReason ?? null,
+      })),
+    }).abortSignal(AbortSignal.timeout(15_000));
+    if (error) throw error;
   }
 
   getWatcherState(): Record<string, { lastMessageHash: string; timestamp: string }> {

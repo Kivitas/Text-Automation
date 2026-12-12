@@ -1474,15 +1474,15 @@ function synthesizeSingleReply(ctx: {
   if (topic && slot === 3 && !text.toLowerCase().includes(topic)) {
     if (topic === 'coffee') {
       text = `${text} (Also, vital question: iced coffee or third-cup-of-regret espresso today? ☕)`;
-    } else if (topic === 'gym_fitness') {
+    } else if (topic === 'gym' || topic === 'gym_fitness') {
       text = `${text} (Respect the gym grind though, what are we destroying today?)`;
-    } else if (topic === 'food_dining') {
+    } else if (topic === 'food' || topic === 'food_dining') {
       text = `${text} (Crucial debate: what are we eating, and why haven't you invited me to steal half your fries yet?)`;
-    } else if (topic === 'work_study') {
+    } else if (topic === 'work' || topic === 'study' || topic === 'work_study') {
       text = `${text} (Hope work/finals aren't completely draining your life force today.)`;
-    } else if (topic === 'sleep_bed') {
+    } else if (topic === 'sleep' || topic === 'sleep_bed') {
       text = `${text} (Brain refusing to shut off? Welcome to the insomnia committee.)`;
-    } else if (topic === 'tea_drama') {
+    } else if (topic === 'drama' || topic === 'tea_drama') {
       text = `${text} (You can't just tease tea and not spill the entire kettle though!)`;
     }
   }

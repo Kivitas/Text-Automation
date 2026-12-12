@@ -7,6 +7,7 @@ import { platformAutomator } from '../browser/automator';
 import { wsServer } from '../websocket/wsServer';
 import { Message, QueuedAutoReply } from '../types';
 import { logger } from '../utils/logger';
+import { deliverMessage } from './delivery';
 
 class AsyncLock {
   private current: Promise<void> = Promise.resolve();
@@ -35,8 +36,8 @@ export class AutomationOrchestrator {
     if (this.initialized) return;
 
     // Register queue send callback
-    automationQueue.registerSendHandler(async (queued: QueuedAutoReply): Promise<boolean> => {
-      return this.dispatchQueuedReply(queued);
+    automationQueue.registerSendHandler(async (queued, signal): Promise<boolean> => {
+      return this.dispatchQueuedReply(queued, signal);
     });
 
     // Register incoming message callback from browser watcher
@@ -49,6 +50,7 @@ export class AutomationOrchestrator {
     // Rehydrate any persisted pending queue items from last run respecting settings
     db.getSettings()
       .then((settings) => {
+        if (settings.emergencyStop) rateLimiter.setEmergencyStop(true);
         automationQueue.rehydrateQueue(settings);
       })
       .catch((err) => {
@@ -77,7 +79,7 @@ export class AutomationOrchestrator {
       if (item.contactId === contactId) {
         contactInFlight++;
       }
-      const itemPlatform = (item as any).platform;
+      const itemPlatform = item.platform;
       if (itemPlatform) {
         if (itemPlatform === platform) {
           platformInFlight++;
@@ -216,92 +218,50 @@ export class AutomationOrchestrator {
   /**
    * Dispatches a queued auto reply or approved message to the recipient.
    */
-  private async dispatchQueuedReply(queued: QueuedAutoReply): Promise<boolean> {
+  private async dispatchQueuedReply(queued: QueuedAutoReply, signal?: AbortSignal): Promise<boolean> {
     const contact = await db.getContactById(queued.contactId);
     if (!contact) return false;
 
-    // Check emergency stop switch
-    if (rateLimiter.isEmergencyStopped()) {
-      logger.warn(`[AutomationOrchestrator] Emergency stop active. Suppressed reply to ${contact.name}`);
-      return false;
-    }
+    const result = await deliverMessage(contact, queued.selectedText, {
+      id: queued.suggestionId || queued.id,
+      signal,
+      beforeSend: async () => {
+        const settings = await db.getSettings();
+        const contactDaily = await db.getDailySendCount(contact.id);
+        const platformDaily = await db.getDailySendCount(undefined, contact.platform);
+        const capCheck = rateLimiter.checkSendCap(
+          contact.id,
+          contact.platform,
+          contactDaily,
+          platformDaily,
+          settings.dailyCapPerContact ?? 25,
+          settings.dailyCapPerPlatform ?? 100
+        );
+        if (!capCheck.allowed) {
+          await db.logAuditEvent({
+            action: 'cap_exceeded',
+            contactId: contact.id,
+            platform: contact.platform,
+            details: capCheck.reason || 'Daily send cap reached at dispatch',
+          });
+        }
+        return capCheck.allowed;
+      },
+    });
 
-    // Verify rate limit cap and record outgoing message atomically under capLock
-    const outgoingMsg = await this.capLock.runExclusive(async () => {
-      const settings = await db.getSettings();
-      const contactDaily = await db.getDailySendCount(contact.id);
-      const platformDaily = await db.getDailySendCount(undefined, contact.platform);
-      const capCheck = rateLimiter.checkSendCap(
-        contact.id,
-        contact.platform,
-        contactDaily,
-        platformDaily,
-        settings.dailyCapPerContact ?? 25,
-        settings.dailyCapPerPlatform ?? 100
-      );
-
-      if (!capCheck.allowed) {
-        logger.warn(`[AutomationOrchestrator] Send cap blocked dispatch for ${contact.name}: ${capCheck.reason}`);
+    if (result.message) {
+      try {
         await db.logAuditEvent({
-          action: 'cap_exceeded',
+          action: result.status === 200 ? 'message_sent' : 'send_failed',
           contactId: contact.id,
           platform: contact.platform,
-          details: capCheck.reason || 'Daily send cap reached at dispatch',
+          details: result.error ?? 'Queued message delivered',
         });
-        return null;
-      }
-
-      logger.info(`[AutomationOrchestrator] Executing delayed reply to ${contact.name}: "${queued.selectedText}"`);
-
-      return await db.addMessage({
-        contactId: contact.id,
-        platform: contact.platform,
-        sender: 'me',
-        text: queued.selectedText,
-        timestamp: new Date().toISOString(),
-        status: 'pending_approval',
-      });
-    });
-
-    if (!outgoingMsg) return false;
-
-    // Send through browser automation with thread verification and mutex
-    let sendSuccess = false;
-    const expectedContact = contact.name || contact.handle;
-    try {
-      sendSuccess = await platformAutomator.sendMessage(
-        contact.platform,
-        queued.selectedText,
-        expectedContact
-      );
-    } catch (e) {
-      logger.warn(`[AutomationOrchestrator] Platform automation send exception:`, { error: e });
-      if (process.env.NODE_ENV === 'test' || process.env.SIMULATE_SEND === 'true') {
-        sendSuccess = true; // Fallback to simulated delivery only for test/simulated environment
-      } else {
-        sendSuccess = false;
+      } catch (err) {
+        logger.warn('[AutomationOrchestrator] Could not audit delivery result.', { error: err });
       }
     }
-
-    // Update status in DB
-    await db.updateMessageStatus(outgoingMsg.id, sendSuccess ? 'sent' : 'failed');
-
-    // Audit log
-    await db.logAuditEvent({
-      action: sendSuccess ? 'message_sent' : 'send_failed',
-      contactId: contact.id,
-      platform: contact.platform,
-      details: `${sendSuccess ? 'Successfully sent' : 'Failed to send'} reply to ${contact.name}: "${queued.selectedText.slice(0, 40)}..."`,
-    });
-
-    // Notify clients
-    wsServer.broadcast({
-      type: 'message_sent',
-      payload: { message: outgoingMsg, contactName: contact.name, success: sendSuccess },
-      timestamp: new Date().toISOString(),
-    });
-
-    return sendSuccess;
+    return result.status === 200;
   }
 }
 

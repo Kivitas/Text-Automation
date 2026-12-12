@@ -723,7 +723,7 @@ export class LocalStore implements IDataStore {
     return initial;
   }
 
-  private saveToFile(data: DatabaseSchema): void {
+  private saveToFile(data: DatabaseSchema, strict = false): void {
     const serializedData: DatabaseSchema = {
       ...data,
       settings: {
@@ -757,6 +757,7 @@ export class LocalStore implements IDataStore {
       }
 
       if (!renamed) {
+        if (strict) throw new Error('Could not replace local database with persisted update.');
         fs.copyFileSync(tempFile, this.dataFilePath);
         try {
           fs.unlinkSync(tempFile);
@@ -773,6 +774,7 @@ export class LocalStore implements IDataStore {
       try {
         if (fs.existsSync(tempFile)) fs.unlinkSync(tempFile);
       } catch {}
+      if (strict) throw err;
     }
   }
 
@@ -851,6 +853,21 @@ export class LocalStore implements IDataStore {
       ...msg,
       id: msg.id || uuidv4(),
     };
+    if (msg.status === 'delivery_uncertain') {
+      if (this.memoryData.messages.some((existing) => existing.id === newMessage.id)) {
+        throw new Error('Duplicate delivery ID.');
+      }
+      const nextData = {
+        ...this.memoryData,
+        messages: [...this.memoryData.messages, newMessage],
+        contacts: this.memoryData.contacts.map((contact) => contact.id === msg.contactId
+          ? { ...contact, lastInteractionAt: newMessage.timestamp, updatedAt: newMessage.timestamp }
+          : contact),
+      };
+      this.saveToFile(nextData, true);
+      this.memoryData = nextData;
+      return newMessage;
+    }
     this.memoryData.messages.push(newMessage);
 
     // Update contact lastInteractionAt
@@ -867,6 +884,16 @@ export class LocalStore implements IDataStore {
   async updateMessageStatus(id: string, status: Message['status']): Promise<Message | null> {
     const msg = this.memoryData.messages.find((m) => m.id === id);
     if (!msg) return null;
+    if (msg.status === 'delivery_uncertain') {
+      const updated = { ...msg, status };
+      const nextData = {
+        ...this.memoryData,
+        messages: this.memoryData.messages.map((message) => message.id === id ? updated : message),
+      };
+      this.saveToFile(nextData, true);
+      this.memoryData = nextData;
+      return updated;
+    }
     msg.status = status;
     this.persist();
     return msg;
@@ -1049,12 +1076,13 @@ export class LocalStore implements IDataStore {
 
   // --- Persistent Queue & Automation State ---
   getPendingQueue(): QueuedAutoReply[] {
-    return [...(this.memoryData.pendingQueue || [])];
+    return (this.memoryData.pendingQueue ?? []).map((item) => ({ ...item }));
   }
 
   savePendingQueue(items: QueuedAutoReply[]): void {
-    this.memoryData.pendingQueue = [...items];
-    this.persist();
+    const nextData = { ...this.memoryData, pendingQueue: items.map((item) => ({ ...item })) };
+    this.saveToFile(nextData, true);
+    this.memoryData = nextData;
   }
 
   getWatcherState(): Record<string, { lastMessageHash: string; timestamp: string }> {

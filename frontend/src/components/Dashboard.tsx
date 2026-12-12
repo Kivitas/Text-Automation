@@ -14,7 +14,7 @@ interface DashboardProps {
   onAddContact: (contact: Contact) => void;
   messages: Message[];
   suggestion: Suggestion | null;
-  onSendMessage: (text: string) => Promise<void>;
+  onSendMessage: (text: string, deliveryId: string) => Promise<Message['status']>;
   onIncomingMessage: (text: string) => Promise<void>;
   onRefreshSuggestions: () => Promise<void>;
   onOpenRemoteBrowser: () => void;

@@ -1,0 +1,11 @@
+# Runtime state and credentials are supplied through mounts or environment variables.
+.git
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/browser-profile
+**/data

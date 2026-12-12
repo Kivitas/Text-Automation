@@ -3,7 +3,7 @@ import express, { Request, Response } from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import helmet from 'helmet';
-import rateLimit from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { db } from './db';
 import { wsServer } from './websocket/wsServer';
 import { orchestrator } from './automation/orchestrator';
@@ -11,7 +11,8 @@ import { browserController } from './browser/controller';
 import { rateLimiter } from './automation/rateLimiter';
 import { automationQueue } from './automation/queue';
 import { logger } from './utils/logger';
-import { authMiddleware, assertAuthConfig } from './middleware/auth';
+import { isAIProviderConfigured } from './ai/providers';
+import { authMiddleware, assertAuthConfig, isAllowedOrigin } from './middleware/auth';
 import { startRetentionWorker, stopRetentionWorker } from './utils/retentionWorker';
 import { globalErrorHandler, formatError } from './middleware/errorHandler';
 
@@ -48,15 +49,28 @@ app.use(
 );
 
 // General rate limiter: 300 requests per 15 minutes
+const isBrowserTransport = (req: Request) =>
+  (req.method === 'GET' && req.path === '/api/browser/snapshot') ||
+  (req.method === 'POST' && req.path === '/api/browser/control');
 const generalLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 300,
   standardHeaders: true,
   legacyHeaders: false,
   message: { success: false, error: 'Too many requests, please try again later.' },
-  skip: () => process.env.NODE_ENV === 'test',
+  skip: (req) => process.env.NODE_ENV === 'test' || isBrowserTransport(req),
 });
 app.use(generalLimiter);
+
+// Keep polling and manual input bounded without exhausting the general request budget.
+app.use(rateLimit({
+  windowMs: 60 * 1000,
+  max: (req) => req.method === 'GET' ? 45 : 240,
+  keyGenerator: (req) => `${req.method}:${ipKeyGenerator(req.ip ?? '127.0.0.1')}`,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => process.env.NODE_ENV === 'test' || !isBrowserTransport(req),
+}));
 
 // Stricter rate limiter for resource-intensive endpoints: 30 requests per minute
 const strictLimiter = rateLimit({
@@ -70,39 +84,11 @@ const strictLimiter = rateLimit({
 app.use('/api/suggest', strictLimiter);
 app.use('/api/messages/send', strictLimiter);
 
-// Restrict CORS origins
-const defaultAllowedOrigins = [
-  'http://localhost:5173',
-  'http://127.0.0.1:5173',
-  'http://localhost:3000',
-  'http://127.0.0.1:3000',
-];
-
-const envAllowed = process.env.ALLOWED_ORIGINS
-  ? process.env.ALLOWED_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean)
-  : [];
-
-const allowedOrigins = [...new Set([...defaultAllowedOrigins, ...envAllowed])];
-
+// Use the same origin policy for HTTP requests and WebSocket upgrades.
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow non-browser requests (e.g. mobile, curl, server-to-server)
-      if (!origin) return callback(null, true);
-      if (allowedOrigins.includes(origin)) return callback(null, true);
-      // Allow Cloudflare Pages deployments strictly for the configured project (or dev/test if unset)
-      const cfProject = process.env.CF_PAGES_PROJECT_NAME?.trim();
-      if (cfProject) {
-        const escaped = cfProject.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const projectRegex = new RegExp(`^https:\\/\\/([a-zA-Z0-9-]+\\.)?${escaped}\\.pages\\.dev$`);
-        if (projectRegex.test(origin)) {
-          return callback(null, true);
-        }
-      } else if (process.env.NODE_ENV !== 'production') {
-        if (/^https:\/\/[a-zA-Z0-9-]+\.pages\.dev$/.test(origin)) {
-          return callback(null, true);
-        }
-      }
+      if (!origin || isAllowedOrigin(origin)) return callback(null, true);
       callback(new Error(`Origin ${origin} not allowed by CORS`));
     },
     credentials: true,
@@ -148,11 +134,7 @@ app.get('/api/system/status', async (_req: Request, res: Response) => {
 
     const dbStatus = db.isSupabase ? 'connected (supabase)' : 'connected (local store)';
     const browserState = browserStatus.isRunning ? 'running' : 'stopped';
-    const aiConfigured = !!(
-      settings.geminiApiKey ||
-      settings.openrouterApiKey ||
-      settings.anthropicApiKey
-    );
+    const aiConfigured = isAIProviderConfigured(settings);
 
     res.json({
       status: 'ok',

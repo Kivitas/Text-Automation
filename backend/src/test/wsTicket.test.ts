@@ -322,7 +322,7 @@ test('Legacy gating in production: rejects ?token= and headers unless WS_ALLOW_L
 test('Origin check: CSWSH protection against unauthorized origins', () => {
   process.env.VIBE_API_KEY = 'master-secret-key-456';
   process.env.NODE_ENV = 'production';
-  process.env.ALLOWED_ORIGINS = 'https://dashboard.vibe.dev,https://admin.vibe.dev';
+  process.env.ALLOWED_ORIGINS = 'https://vibe-frontend.example.workers.dev, https://dashboard.vibe.dev';
 
   wsTicketManager.clear();
 
@@ -336,9 +336,10 @@ test('Origin check: CSWSH protection against unauthorized origins', () => {
   // 2. Custom allowed origin from ALLOWED_ORIGINS env
   const t2 = wsTicketManager.issueTicket('127.0.0.1').ticket;
   const allowedEnv = createMockWsReq(`/ws?ticket=${t2}`, {
-    origin: 'https://dashboard.vibe.dev',
+    origin: 'https://vibe-frontend.example.workers.dev',
   });
   assert.equal(verifyWsAuth(allowedEnv), true);
+  assert.equal(isAllowedOrigin('https://another-worker.example.workers.dev'), false);
 
   // 3. Cloudflare Pages pattern allowed only for configured project in production
   process.env.CF_PAGES_PROJECT_NAME = 'vibe';

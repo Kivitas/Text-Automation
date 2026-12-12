@@ -24,7 +24,7 @@ Vibe processes and stores sensitive conversational intelligence, communication h
 ## 2. At-Rest and In-Transit Protections
 
 ### 2.1 In-Transit Protections
-- **TLS 1.3 / HTTPS Enforcement:** All communication between the frontend client (Cloudflare Pages) and the Oracle Cloud VPS backend is routed over TLS 1.3 with strict HTTPS redirection via Nginx/Caddy reverse proxy.
+- **TLS 1.3 / HTTPS Enforcement:** All communication between the frontend client (Cloudflare Workers) and the Oracle Cloud VPS backend is routed over TLS 1.3 with strict HTTPS redirection via Nginx/Caddy reverse proxy.
 - **WebSocket Secure (WSS):** Real-time browser screencasting and queue updates are delivered over WSS. Connections must authenticate via `x-vibe-api-key` header or token query parameter before upgrade (`verifyWsAuth`).
 - **Database Transport Security:** Supabase PostgreSQL connections require SSL/TLS (`sslmode=require`) with verified CA certificates.
 
