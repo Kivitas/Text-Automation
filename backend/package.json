@@ -20,13 +20,13 @@
   "author": "Vibe Team",
   "license": "AGPL-3.0-only",
   "dependencies": {
-    "@supabase/supabase-js": "^2.48.1",
+    "@supabase/supabase-js": "^2.120.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
-    "express-rate-limit": "^8.7.3",
-    "helmet": "^8.3.0",
-    "playwright-core": "^1.50.1",
+    "express-rate-limit": "^8.7.5",
+    "helmet": "^8.3.1",
+    "playwright-core": "^1.65.2",
     "uuid": "^11.1.0",
     "ws": "^8.23.2"
   },
@@ -36,7 +36,7 @@
     "@types/node": "^22.13.4",
     "@types/uuid": "^10.0.0",
     "@types/ws": "^8.5.14",
-    "playwright": "^1.50.1",
+    "playwright": "^1.65.2",
     "tsx": "^4.19.3",
     "typescript": "^5.7.3"
   }
