@@ -110,10 +110,8 @@ jobs:
         include:
           - image: backend
             dockerfile: deployment/Dockerfile
-            health_url: http://127.0.0.1:3001/api/health
           - image: laya
             dockerfile: deployment/Dockerfile.laya
-            health_url: http://127.0.0.1:8000/health
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -134,17 +132,17 @@ jobs:
       - name: Verify the container starts
         env:
           IMAGE: ${{ matrix.image }}
-          HEALTH_URL: ${{ matrix.health_url }}
           VIBE_API_KEY: ci-placeholder
           AUTO_START_BROWSER: 'false'
           SIMULATE_SEND: 'true'
         run: |
           VIBE_DATA_KEY=$(openssl rand -base64 32)
           export VIBE_DATA_KEY
-          container=$(docker run -d -e VIBE_DATA_KEY -e VIBE_API_KEY -e AUTO_START_BROWSER -e SIMULATE_SEND "vibe-$IMAGE:ci")
+          container=$(docker run -d --health-interval 1s --health-start-period 0s -e VIBE_DATA_KEY -e VIBE_API_KEY -e AUTO_START_BROWSER -e SIMULATE_SEND "vibe-$IMAGE:ci")
           trap 'docker rm -f "$container" >/dev/null' EXIT
           for attempt in {1..20}; do
-            if docker exec "$container" curl --fail --silent "$HEALTH_URL"; then
+            status=$(docker inspect --format '{{.State.Health.Status}}' "$container")
+            if [ "$status" = 'healthy' ]; then
               exit 0
             fi
             sleep 1

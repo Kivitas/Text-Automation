@@ -1,5 +1,5 @@
-# Dockerfile for Laya (convaiinnovations/laya | NandhaKishorM/laya) System-1 Decision Service
-FROM python:3.11-slim-bookworm
+# Laya System-1 Decision Service
+FROM python:3.11-slim-trixie
 
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONDONTWRITEBYTECODE=1
@@ -9,43 +9,33 @@ ENV HOME=/home/layauser
 
 WORKDIR /app
 
-# Build ARG to optionally install full neural weights & dependencies (torch/transformers/laya)
-# Default is lightweight mode (fastapi, uvicorn, pydantic, calibrated matrix)
+# The optional neural build needs Git to fetch its Python dependency.
 ARG WITH_NEURAL=false
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    git \
-    curl \
-    && rm -rf /var/lib/apt/lists/*
+COPY laya_service/requirements.txt laya_service/requirements-neural.txt ./
 
-# Create non-root user
-RUN groupadd -r layauser && \
-    useradd -r -g layauser -d /home/layauser -m layauser && \
-    chown -R layauser:layauser /app /home/layauser
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && python -m pip install --no-cache-dir --upgrade 'setuptools>=81.0.0,<82' 'wheel>=0.46.2' \
+    && if [ "$WITH_NEURAL" = "true" ]; then \
+         apt-get install -y --no-install-recommends git \
+         && python -m pip install --no-cache-dir -r requirements-neural.txt \
+         && apt-get purge -y --auto-remove git; \
+       else \
+         python -m pip install --no-cache-dir -r requirements.txt; \
+       fi \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -r layauser \
+    && useradd -r -g layauser -d /home/layauser -m layauser \
+    && chown layauser:layauser /app
 
-# Copy dependency specifications
-COPY laya_service/requirements.txt ./
-COPY laya_service/requirements-neural.txt ./
-
-# Conditionally install lightweight vs full neural dependencies
-RUN if [ "$WITH_NEURAL" = "true" ] ; then \
-        echo "Building with full neural stack..." && \
-        pip install --no-cache-dir -r requirements-neural.txt ; \
-    else \
-        echo "Building lightweight variant..." && \
-        pip install --no-cache-dir -r requirements.txt ; \
-    fi
-
-COPY laya_service/ ./
-RUN chown -R layauser:layauser /app /home/layauser
+COPY --chown=layauser:layauser laya_service/ ./
 
 EXPOSE 8000
 
-# Healthcheck
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD curl -f http://127.0.0.1:8000/health || exit 1
+  CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ['LAYA_PORT'] + '/health', timeout=3).close()"]
 
-# Switch to non-root user
 USER layauser
 
 CMD ["python", "server.py"]
