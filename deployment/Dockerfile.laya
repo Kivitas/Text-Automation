@@ -1,5 +1,5 @@
 # Laya System-1 Decision Service
-FROM python:3.11-slim-trixie
+FROM python:3.13-slim-trixie
 
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONDONTWRITEBYTECODE=1
